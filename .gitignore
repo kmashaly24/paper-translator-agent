@@ -1,0 +1,16 @@
+.env
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+tmp/
+tmp-test/
+tmp-test-smoke.pdf
+data/
+/models/
+*.log
+.idea/
+.vscode/

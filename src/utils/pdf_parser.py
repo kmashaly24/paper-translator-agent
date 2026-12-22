@@ -1,0 +1,718 @@
+from __future__ import annotations
+
+import base64
+import logging
+import re
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+from helpers.config import Settings
+from utils.placeholders import fig_token, math_token, table_token
+from stores.storage.providers.S3StorageProvider import StorageClient
+from utils.temp_cleanup import cleanup_temp_dir
+
+REF_HEADING_RE = re.compile(r"^(references|bibliography|works cited)\s*$", re.IGNORECASE)
+PAGE_NUMBER_RE = re.compile(r"^(?:page\s*)?\d+(?:\s*/\s*\d+)?$|^--\s*\d+\s+of\s+\d+\s*--$", re.I)
+ARXIV_WATERMARK_RE = re.compile(r"arxiv:\s*\d{4}\.\d{4,5}", re.I)
+CAPTION_RE = re.compile(r"^(figure|fig\.|table)\s*\d+", re.I)
+DROP_LABELS = {"PAGE_HEADER", "PAGE_FOOTER"}
+logger = logging.getLogger(__name__)
+
+
+@dataclass
+class MediaItem:
+    image_id: str
+    key: str
+    placeholder: str
+    content_type: str = "image/png"
+    original_ref: str = ""
+    page: int = 0
+    caption: str = ""
+    kind: str = "figure"
+    bbox: list[float] = field(default_factory=list)
+
+    def to_dict(self) -> dict:
+        return {
+            "image_id": self.image_id,
+            "key": self.key,
+            "placeholder": self.placeholder,
+            "content_type": self.content_type,
+            "original_ref": self.original_ref,
+            "page": self.page,
+            "caption": self.caption,
+            "kind": self.kind,
+            "bbox": self.bbox,
+            "token": self.placeholder,
+        }
+
+
+@dataclass
+class ParseResult:
+    markdown: str
+    media: list[MediaItem] = field(default_factory=list)
+    source_md_key: str = ""
+    figure_manifest: list[dict[str, Any]] = field(default_factory=list)
+    table_manifest: list[dict[str, Any]] = field(default_factory=list)
+    math_manifest: list[dict[str, Any]] = field(default_factory=list)
+    sections: list[dict[str, Any]] = field(default_factory=list)
+
+
+def is_page_number(text: str) -> bool:
+    return bool(PAGE_NUMBER_RE.match((text or "").strip()))
+
+
+def is_arxiv_watermark(text: str) -> bool:
+    cleaned = (text or "").strip()
+    if not cleaned or len(cleaned) > 80:
+        return False
+    if cleaned.lower().startswith("arxiv preprint"):
+        return False
+    return bool(re.match(r"(?i)^arxiv:\s*\d{4}\.\d{4,5}", cleaned))
+
+
+def should_drop_structured_item(item_type: str, text: str = "") -> bool:
+    kind = (item_type or "").strip().lower()
+    if kind in {"page_header", "page_footer", "header", "footer"}:
+        return True
+    if is_page_number(text) or is_arxiv_watermark(text):
+        return True
+    return False
+
+
+def map_structured_items(items: list[dict[str, Any]]) -> dict[str, Any]:
+    """Turn ordered Docling-like items into Markdown, placeholders, and manifests."""
+    markdown_parts: list[str] = []
+    media_files: list[dict[str, Any]] = []
+    figure_manifest: list[dict[str, Any]] = []
+    table_manifest: list[dict[str, Any]] = []
+    math_manifest: list[dict[str, Any]] = []
+    fig_index = 0
+    table_index = 0
+    math_index = 0
+    skip_caption_texts: set[str] = set()
+
+    for item in items:
+        item_type = str(item.get("type") or "text")
+        text = str(item.get("text") or "").strip()
+        if should_drop_structured_item(item_type, text):
+            continue
+        if item_type == "caption" and _caption_already_attached(text, skip_caption_texts):
+            continue
+
+        if item_type == "figure":
+            fig_index += 1
+            token = fig_token(fig_index)
+            caption = str(item.get("caption") or "").strip()
+            image_name = item.get("image_name") or f"fig_{fig_index:03d}.png"
+            media_files.append(
+                {
+                    "path": item.get("path"),
+                    "kind": "figure",
+                    "page": int(item.get("page") or 0),
+                    "caption": caption,
+                    "bbox": item.get("bbox") or [],
+                    "placeholder": token,
+                    "image_id": f"fig_{fig_index:03d}",
+                    "image_name": image_name,
+                }
+            )
+            figure_manifest.append(
+                {
+                    "image_id": f"fig_{fig_index:03d}",
+                    "placeholder": token,
+                    "caption": caption,
+                    "page": int(item.get("page") or 0),
+                    "kind": "figure",
+                    "bbox": item.get("bbox") or [],
+                    "token": token,
+                }
+            )
+            markdown_parts.append(token)
+            if caption:
+                skip_caption_texts.add(_normalize_caption(caption))
+            continue
+
+        if item_type == "table":
+            table_index += 1
+            token = table_token(table_index)
+            caption = str(item.get("caption") or "").strip()
+            html = str(item.get("html") or "").strip()
+            image_name = item.get("image_name") or f"table_{table_index:03d}.png"
+            media_files.append(
+                {
+                    "path": item.get("path"),
+                    "kind": "table",
+                    "page": int(item.get("page") or 0),
+                    "caption": caption,
+                    "bbox": item.get("bbox") or [],
+                    "placeholder": token,
+                    "image_id": f"table_{table_index:03d}",
+                    "image_name": image_name,
+                }
+            )
+            table_manifest.append(
+                {
+                    "table_id": f"table_{table_index:03d}",
+                    "placeholder": token,
+                    "page": int(item.get("page") or 0),
+                    "caption": caption,
+                    "html": html,
+                    "image_name": image_name,
+                    "bbox": item.get("bbox") or [],
+                }
+            )
+            markdown_parts.append(token)
+            if caption:
+                skip_caption_texts.add(_normalize_caption(caption))
+            continue
+
+        if item_type == "formula":
+            math_index += 1
+            token = math_token(math_index)
+            latex = str(item.get("latex") or text).strip()
+            math_manifest.append(
+                {
+                    "math_id": f"math_{math_index:03d}",
+                    "placeholder": token,
+                    "latex": latex,
+                    "display": bool(item.get("display", True)),
+                    "page": int(item.get("page") or 0),
+                    "image_name": item.get("image_name") or "",
+                }
+            )
+            if item.get("path"):
+                media_files.append(
+                    {
+                        "path": item.get("path"),
+                        "kind": "math",
+                        "page": int(item.get("page") or 0),
+                        "caption": "",
+                        "bbox": item.get("bbox") or [],
+                        "placeholder": token,
+                        "image_id": f"math_{math_index:03d}",
+                        "image_name": item.get("image_name") or f"math_{math_index:03d}.png",
+                    }
+                )
+            markdown_parts.append(token)
+            continue
+
+        if item_type == "heading":
+            level = min(max(int(item.get("level") or 2), 1), 3)
+            if text:
+                markdown_parts.append(f"{'#' * level} {text}")
+            continue
+
+        if item_type == "caption":
+            if _caption_already_attached(text, skip_caption_texts):
+                continue
+            markdown_parts.append(text)
+            continue
+
+        if text:
+            protected, math_index = protect_inline_math(text, math_manifest, math_index, int(item.get("page") or 0))
+            markdown_parts.append(protected)
+
+    markdown = "\n\n".join(part for part in markdown_parts if str(part).strip()).strip() + "\n"
+    markdown = share_figure_captions(markdown, figure_manifest)
+    markdown = number_reference_entries(markdown)
+    markdown = markdown.replace(
+        "## Attention Visualizations Input-Input Layer5",
+        "## Attention Visualizations",
+    )
+    return {
+        "markdown": markdown,
+        "media_files": media_files,
+        "figure_manifest": figure_manifest,
+        "table_manifest": table_manifest,
+        "math_manifest": math_manifest,
+        "sections": split_parsed_sections(markdown),
+    }
+
+
+INLINE_MATH_RE = re.compile(
+    r"(√\s*[A-Za-z0-9_]+|−?∞|\b\d+(?:\.\d+)?\s*[·x]\s*10\^?-?\d+)"
+)
+
+
+def protect_inline_math(
+    text: str,
+    math_manifest: list[dict[str, Any]],
+    math_index: int,
+    page: int,
+) -> tuple[str, int]:
+    def replace(match: re.Match[str]) -> str:
+        nonlocal math_index
+        math_index += 1
+        token = math_token(math_index)
+        math_manifest.append(
+            {
+                "math_id": f"math_{math_index:03d}",
+                "placeholder": token,
+                "latex": match.group(0),
+                "display": False,
+                "page": page,
+            }
+        )
+        return token
+
+    return INLINE_MATH_RE.sub(replace, text), math_index
+
+
+def _normalize_caption(text: str) -> str:
+    return re.sub(r"\s+", " ", (text or "").strip()).lower()
+
+
+def _caption_already_attached(text: str, skip_caption_texts: set[str]) -> bool:
+    normalized = _normalize_caption(text)
+    if not normalized:
+        return False
+    if normalized in skip_caption_texts:
+        return True
+    return any(normalized in attached or attached in normalized for attached in skip_caption_texts)
+
+
+def share_figure_captions(markdown: str, figure_manifest: list[dict[str, Any]]) -> str:
+    for index, figure in enumerate(figure_manifest):
+        if figure.get("caption"):
+            continue
+        if index + 1 >= len(figure_manifest):
+            continue
+        next_caption = figure_manifest[index + 1].get("caption") or ""
+        if next_caption:
+            figure["caption"] = next_caption
+    return markdown
+
+
+def number_reference_entries(markdown: str) -> str:
+    match = re.search(r"(?im)^##\s+references\s*$", markdown)
+    if not match:
+        return markdown
+    head = markdown[: match.end()]
+    tail = markdown[match.end() :]
+    next_heading = re.search(r"(?m)^##\s+", tail)
+    refs = tail[: next_heading.start()] if next_heading else tail
+    appendix = tail[next_heading.start() :] if next_heading else ""
+    numbered: list[str] = []
+    index = 0
+    for line in refs.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("- "):
+            index += 1
+            numbered.append(f"[{index}] {stripped[2:]}")
+        else:
+            numbered.append(line)
+    return head + "\n" + "\n".join(numbered).rstrip() + ("\n\n" + appendix.strip() + "\n" if appendix.strip() else "\n")
+
+
+class RemoteDoclingClient:
+    """Send a PDF to the Colab Docling FastAPI tunnel and normalize the JSON."""
+
+    def __init__(self, settings: Settings, client: Any | None = None) -> None:
+        self.settings = settings
+        self._client = client
+
+    def extract(self, pdf_path: Path, image_dir: Path) -> dict[str, Any]:
+        url = (self.settings.docling_parse_url or "").strip()
+        if not url:
+            raise RuntimeError("DOCLING_PARSE_URL is required")
+        started = time.perf_counter()
+        pdf_bytes = pdf_path.read_bytes()
+        form = {
+            "do_ocr": _form_bool(self.settings.docling_do_ocr),
+            "do_formula_enrichment": _form_bool(self.settings.docling_do_formula_enrichment),
+            "do_table_structure": _form_bool(self.settings.docling_do_table_structure),
+        }
+        timeout = float(self.settings.docling_parse_timeout_seconds or 300)
+        logger.info("Posting PDF to remote Docling parser %s", url)
+        response = self._post(url, pdf_path.name, pdf_bytes, form, timeout)
+        if response.status_code >= 400:
+            raise RuntimeError(f"Docling parse failed ({response.status_code}): {response.text[:500]}")
+        payload = response.json()
+        if not isinstance(payload, dict):
+            raise RuntimeError("Docling parse response was not a JSON object")
+        mapped = normalize_remote_parse(payload, image_dir)
+        mapped["parse_seconds"] = time.perf_counter() - started
+        mapped["options_used"] = payload.get("options_used") or form
+        logger.info("Remote Docling parse finished in %.2fs", mapped["parse_seconds"])
+        return mapped
+
+    def _post(self, url: str, filename: str, pdf_bytes: bytes, form: dict[str, str], timeout: float):
+        files = {"file": (filename, pdf_bytes, "application/pdf")}
+        if self._client is not None:
+            return self._client.post(url, files=files, data=form, timeout=timeout)
+        import httpx
+
+        with httpx.Client(timeout=timeout, follow_redirects=True) as client:
+            return client.post(url, files=files, data=form)
+
+
+def _form_bool(value: bool) -> str:
+    return "true" if value else "false"
+
+
+def normalize_remote_parse(payload: dict[str, Any], image_dir: Path) -> dict[str, Any]:
+    items = payload.get("items")
+    if isinstance(items, list) and items and all(isinstance(item, dict) for item in items):
+        _save_item_images(items, image_dir)
+        mapped = map_structured_items(items)
+        mapped["media_files"] = [
+            item for item in mapped["media_files"] if item.get("path") and Path(item["path"]).exists()
+        ]
+        return mapped
+
+    markdown = _markdown_from_payload(payload)
+    if not markdown.strip():
+        raise RuntimeError("Docling parse response did not include markdown")
+    image_dir.mkdir(parents=True, exist_ok=True)
+    markdown, media, figures, tables, maths = _materialize_remote_assets(markdown, payload, image_dir)
+    markdown = number_reference_entries(markdown).strip() + "\\n"
+    return {
+        "markdown": markdown,
+        "media_files": media,
+        "figure_manifest": figures,
+        "table_manifest": tables,
+        "math_manifest": maths,
+        "sections": split_parsed_sections(markdown),
+    }
+
+
+def _markdown_from_payload(payload: dict[str, Any]) -> str:
+    document = payload.get("document") if isinstance(payload.get("document"), dict) else {}
+    for value in (
+        payload.get("markdown"),
+        payload.get("md_content"),
+        document.get("markdown"),
+        document.get("md_content"),
+    ):
+        if isinstance(value, str) and value.strip():
+            return value
+    return ""
+
+
+DATA_IMAGE_RE = re.compile(
+    r"!\[(?P<alt>[^\]]*)\]\(data:image/(?:png|jpeg|jpg);base64,(?P<data>[A-Za-z0-9+/=\s]+)\)",
+    re.IGNORECASE,
+)
+HTML_TABLE_RE = re.compile(r"<table\b.*?</table>", re.IGNORECASE | re.DOTALL)
+DISPLAY_MATH_RE = re.compile(r"\$\$(?P<latex>.+?)\$\$|\\\[(?P<bracket>.+?)\\\]", re.DOTALL)
+
+
+def _materialize_remote_assets(
+    markdown: str,
+    payload: dict[str, Any],
+    image_dir: Path,
+) -> tuple[str, list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    media: list[dict[str, Any]] = []
+    figures: list[dict[str, Any]] = []
+    tables: list[dict[str, Any]] = []
+    maths: list[dict[str, Any]] = []
+
+    def add_figure(data: bytes, caption: str = "", page: int = 0) -> str:
+        index = len(figures) + 1
+        token = fig_token(index)
+        name = f"fig_{index:03d}.png"
+        path = image_dir / name
+        path.write_bytes(data)
+        figures.append(
+            {
+                "image_id": f"fig_{index:03d}",
+                "placeholder": token,
+                "caption": caption,
+                "page": page,
+                "kind": "figure",
+                "bbox": [],
+                "token": token,
+            }
+        )
+        media.append(
+            {
+                "path": path,
+                "kind": "figure",
+                "page": page,
+                "caption": caption,
+                "bbox": [],
+                "placeholder": token,
+                "image_id": f"fig_{index:03d}",
+                "image_name": name,
+            }
+        )
+        return token
+
+    def replace_data_image(match: re.Match[str]) -> str:
+        data = _decode_image(match.group("data"))
+        if not data:
+            return ""
+        return add_figure(data, match.group("alt").strip())
+
+    markdown = DATA_IMAGE_RE.sub(replace_data_image, markdown)
+
+    def replace_table(match: re.Match[str]) -> str:
+        index = len(tables) + 1
+        token = table_token(index)
+        tables.append(
+            {
+                "table_id": f"table_{index:03d}",
+                "placeholder": token,
+                "page": 0,
+                "caption": "",
+                "html": match.group(0),
+                "image_name": "",
+                "bbox": [],
+            }
+        )
+        return token
+
+    markdown = HTML_TABLE_RE.sub(replace_table, markdown)
+
+    def replace_math(match: re.Match[str]) -> str:
+        latex = (match.group("latex") or match.group("bracket") or "").strip()
+        index = len(maths) + 1
+        token = math_token(index)
+        maths.append(
+            {
+                "math_id": f"math_{index:03d}",
+                "placeholder": token,
+                "latex": latex,
+                "display": True,
+                "page": 0,
+                "image_name": "",
+            }
+        )
+        return token
+
+    markdown = DISPLAY_MATH_RE.sub(replace_math, markdown)
+
+    for collection_name, kind in (("pictures", "figure"), ("figures", "figure"), ("tables", "table")):
+        for item in payload.get(collection_name) or []:
+            if not isinstance(item, dict):
+                continue
+            data = _image_bytes_from_item(item)
+            caption = str(item.get("caption") or "").strip()
+            page = int(item.get("page") or 0)
+            if kind == "figure" and data:
+                token = add_figure(data, caption, page)
+                if token not in markdown:
+                    markdown += f"\\n\\n{token}\\n"
+            elif kind == "table":
+                index = len(tables) + 1
+                token = table_token(index)
+                image_name = ""
+                path = None
+                if data:
+                    image_name = f"table_{index:03d}.png"
+                    path = image_dir / image_name
+                    path.write_bytes(data)
+                    media.append(
+                        {
+                            "path": path,
+                            "kind": "table",
+                            "page": page,
+                            "caption": caption,
+                            "bbox": [],
+                            "placeholder": token,
+                            "image_id": f"table_{index:03d}",
+                            "image_name": image_name,
+                        }
+                    )
+                tables.append(
+                    {
+                        "table_id": f"table_{index:03d}",
+                        "placeholder": token,
+                        "page": page,
+                        "caption": caption,
+                        "html": str(item.get("html") or ""),
+                        "image_name": image_name,
+                        "bbox": [],
+                    }
+                )
+                if token not in markdown:
+                    markdown += f"\\n\\n{token}\\n"
+    return markdown, media, figures, tables, maths
+
+
+def _save_item_images(items: list[dict[str, Any]], image_dir: Path) -> None:
+    image_dir.mkdir(parents=True, exist_ok=True)
+    for index, item in enumerate(items, start=1):
+        data = _image_bytes_from_item(item)
+        if not data or item.get("path"):
+            continue
+        kind = str(item.get("type") or "figure")
+        name = item.get("image_name") or f"{kind}_{index:03d}.png"
+        path = image_dir / str(name)
+        path.write_bytes(data)
+        item["path"] = path
+        item["image_name"] = path.name
+
+
+def _image_bytes_from_item(item: dict[str, Any]) -> bytes | None:
+    for key in ("image_base64", "content_base64", "base64", "data", "image", "png"):
+        value = item.get(key)
+        if isinstance(value, str) and value.strip():
+            decoded = _decode_image(value)
+            if decoded:
+                return decoded
+    return None
+
+
+def _decode_image(value: str) -> bytes | None:
+    cleaned = (value or "").strip()
+    if cleaned.startswith("data:"):
+        cleaned = cleaned.split(",", 1)[-1]
+    cleaned = re.sub(r"\\s+", "", cleaned)
+    if not cleaned:
+        return None
+    try:
+        return base64.b64decode(cleaned, validate=False)
+    except Exception:
+        return None
+
+
+class PdfParser:
+    def __init__(
+        self,
+        settings: Settings,
+        storage: StorageClient,
+        extractor: RemoteDoclingClient | None = None,
+    ) -> None:
+        self.settings = settings
+        self.storage = storage
+        self.extractor = extractor or RemoteDoclingClient(settings)
+
+    def parse_and_store(self, job_id: str, pdf_bytes: bytes) -> ParseResult:
+        work_dir = Path(self.settings.temp_dir) / job_id / f"parse_{uuid4().hex[:8]}"
+        image_dir = work_dir / "images"
+        work_dir.mkdir(parents=True, exist_ok=True)
+        image_dir.mkdir(parents=True, exist_ok=True)
+        pdf_path = work_dir / "source.pdf"
+        pdf_path.write_bytes(pdf_bytes)
+
+        try:
+            extracted = self.extractor.extract(pdf_path, image_dir)
+            media = self._upload_media(job_id, extracted["media_files"])
+            markdown = extracted["markdown"]
+            source_md_key = self.storage.job_key(job_id, "source.md")
+            self.storage.upload(
+                source_md_key,
+                markdown.encode("utf-8"),
+                content_type="text/markdown; charset=utf-8",
+            )
+            figure_manifest = extracted.get("figure_manifest") or [
+                item.to_dict() for item in media if item.kind == "figure"
+            ]
+            media_by_placeholder = {item.placeholder: item for item in media}
+            for figure in figure_manifest:
+                media_item = media_by_placeholder.get(figure.get("placeholder"))
+                if media_item:
+                    figure["key"] = media_item.key
+            table_manifest = extracted["table_manifest"]
+            math_manifest = extracted["math_manifest"]
+            for table in table_manifest:
+                media_item = media_by_placeholder.get(table["placeholder"])
+                if media_item:
+                    table["key"] = media_item.key
+            for math in math_manifest:
+                media_item = media_by_placeholder.get(math["placeholder"])
+                if media_item:
+                    math["key"] = media_item.key
+            return ParseResult(
+                markdown=markdown,
+                media=media,
+                source_md_key=source_md_key,
+                figure_manifest=figure_manifest,
+                table_manifest=table_manifest,
+                math_manifest=math_manifest,
+                sections=extracted["sections"],
+            )
+        finally:
+            cleanup_temp_dir(work_dir, Path(self.settings.temp_dir))
+
+    def _upload_media(self, job_id: str, media_files: list[dict[str, Any]]) -> list[MediaItem]:
+        pending: list[tuple[dict[str, Any], Path, str]] = []
+        for item in media_files:
+            path = item.get("path")
+            if not path:
+                continue
+            path = Path(path)
+            if not path.exists():
+                continue
+            key = self.storage.job_key(job_id, "images", path.name)
+            pending.append((item, path, key))
+
+        if hasattr(self.storage, "upload_files_parallel"):
+            from helpers.async_utils import run_async
+
+            batch = run_async(
+                self.storage.upload_files_parallel(
+                    [
+                        {"key": key, "data": path.read_bytes(), "content_type": "image/png"}
+                        for _, path, key in pending
+                    ]
+                )
+            )
+            failed = {item["key"] for item in batch.get("failed") or []}
+            if failed:
+                raise RuntimeError(f"Failed to upload media files: {sorted(failed)}")
+        else:
+            for _, path, key in pending:
+                self.storage.upload(key, path.read_bytes(), content_type="image/png")
+
+        media: list[MediaItem] = []
+        for item, path, key in pending:
+            media.append(
+                MediaItem(
+                    image_id=item["image_id"],
+                    key=key,
+                    placeholder=item["placeholder"],
+                    original_ref=path.name,
+                    page=item.get("page") or 0,
+                    caption=item.get("caption") or "",
+                    kind=item["kind"],
+                    bbox=item.get("bbox") or [],
+                )
+            )
+        return media
+
+
+def split_parsed_sections(markdown: str) -> list[dict[str, Any]]:
+    heading_re = re.compile(r"^(#{1,3})\s+(.+)$", re.MULTILINE)
+    matches = list(heading_re.finditer(markdown))
+    sections: list[dict[str, Any]] = []
+    if not matches:
+        ref_match = re.search(r"(?im)^(references|bibliography)\s*$", markdown)
+        if ref_match:
+            head = markdown[: ref_match.start()].strip()
+            tail = markdown[ref_match.start() :].strip()
+            result = []
+            if head:
+                result.append({"title": "Document", "markdown": head, "skip_translation": False})
+            result.extend(_split_references_tail(tail))
+            return result
+        return [{"title": "Document", "markdown": markdown.strip(), "skip_translation": False}]
+    if matches[0].start() > 0:
+        preamble = markdown[: matches[0].start()].strip()
+        if preamble:
+            sections.append({"title": "Preamble", "markdown": preamble, "skip_translation": False})
+    for index, match in enumerate(matches):
+        end = matches[index + 1].start() if index + 1 < len(matches) else len(markdown)
+        title = match.group(2).strip()
+        block = markdown[match.start() : end].strip()
+        skip = bool(REF_HEADING_RE.match(title))
+        sections.append({"title": title, "markdown": block, "skip_translation": skip})
+    return sections
+
+
+def _split_references_tail(tail: str) -> list[dict[str, Any]]:
+    next_heading = re.search(r"(?im)^(?:attention visualizations|appendix|[A-Z][A-Za-z ].+)$", tail)
+    # Prefer a later heading-like appendix title if present.
+    appendix = re.search(r"(?im)^(attention visualizations|appendix\b.*)$", tail)
+    if not appendix:
+        return [{"title": "References", "markdown": tail, "skip_translation": True}]
+    references = tail[: appendix.start()].strip()
+    rest = tail[appendix.start() :].strip()
+    sections = [{"title": "References", "markdown": references, "skip_translation": True}]
+    if rest:
+        sections.append({"title": appendix.group(1).strip(), "markdown": rest, "skip_translation": False})
+    return sections

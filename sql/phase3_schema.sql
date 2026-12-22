@@ -1,0 +1,2 @@
+-- Alias kept for earlier Phase 3 notes. Use sql/phase3_supabase.sql.
+-- The canonical schema lives in sql/phase3_supabase.sql and links jobs to bucket objects.

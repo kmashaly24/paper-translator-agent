@@ -1,0 +1,38 @@
+from __future__ import annotations
+
+import shutil
+import time
+from pathlib import Path
+
+
+def cleanup_temp_dir(work_dir: Path, temp_root: Path | None = None) -> None:
+    """Delete a job work directory and any empty parent temp folders."""
+    _rmtree_with_retry(work_dir)
+    job_dir = work_dir.parent
+    _remove_if_empty(job_dir)
+    root = temp_root or job_dir.parent
+    _remove_if_empty(root)
+
+
+def _rmtree_with_retry(path: Path, attempts: int = 5) -> None:
+    if not path.exists():
+        return
+    last_error: Exception | None = None
+    for attempt in range(attempts):
+        try:
+            shutil.rmtree(path)
+            return
+        except OSError as exc:
+            last_error = exc
+            time.sleep(0.2 * (attempt + 1))
+    if path.exists():
+        raise RuntimeError(f"Failed to delete temp directory {path}: {last_error}") from last_error
+
+
+def _remove_if_empty(path: Path) -> None:
+    if not path.exists() or not path.is_dir():
+        return
+    try:
+        next(path.iterdir())
+    except StopIteration:
+        path.rmdir()

@@ -1,0 +1,197 @@
+from __future__ import annotations
+
+from copy import deepcopy
+from typing import Any
+
+from helpers.config import Settings
+from models.JobModel import JobAsset, JobRecord, _utcnow
+from models.BaseDataModel import SupabaseRestClient
+
+
+class SupabaseJobStore:
+    """Shared job metadata store backed by Supabase Postgres via PostgREST."""
+
+    def __init__(self, settings: Settings, client: SupabaseRestClient | None = None) -> None:
+        self.settings = settings
+        self.client = client or SupabaseRestClient(settings)
+
+    def create(self, job_id: str, source_key: str, storage_bucket: str = "") -> JobRecord:
+        record = JobRecord(
+            job_id=job_id,
+            source_key=source_key,
+            storage_bucket=storage_bucket or self.settings.supabase_storage_bucket,
+        )
+        self.client.request(
+            "POST",
+            "jobs",
+            json=self._to_row(record),
+            prefer="return=representation",
+        )
+        return record
+
+    def get(self, job_id: str) -> JobRecord | None:
+        rows = self.client.request(
+            "GET",
+            "jobs",
+            params={"job_id": f"eq.{job_id}", "select": "*"},
+        )
+        if not rows:
+            return None
+        return self._from_row(rows[0])
+
+    def update(self, job_id: str, **fields: Any) -> JobRecord:
+        current = self.get(job_id)
+        if current is None:
+            raise KeyError(job_id)
+        if "cache" in fields and isinstance(fields["cache"], dict):
+            current.cache.update(fields.pop("cache"))
+        for key, value in fields.items():
+            setattr(current, key, value)
+        current.updated_at = _utcnow()
+        rows = self.client.request(
+            "PATCH",
+            "jobs",
+            params={"job_id": f"eq.{job_id}"},
+            json=self._to_row(current),
+            prefer="return=representation",
+        )
+        return self._from_row(rows[0]) if rows else current
+
+    def cache_get(self, job_id: str, key: str) -> Any:
+        record = self.get(job_id)
+        if record is None:
+            return None
+        return deepcopy(record.cache.get(key))
+
+    def cache_set(self, job_id: str, key: str, value: Any) -> None:
+        record = self.get(job_id)
+        if record is None:
+            raise KeyError(job_id)
+        record.cache[key] = deepcopy(value)
+        self.update(job_id, cache=record.cache)
+
+    def record_asset(
+        self,
+        job_id: str,
+        object_key: str,
+        *,
+        asset_kind: str,
+        storage_bucket: str = "",
+        content_type: str | None = None,
+    ) -> JobAsset:
+        job = self.get(job_id)
+        if job is None:
+            raise KeyError(job_id)
+        asset = JobAsset(
+            job_id=job_id,
+            storage_bucket=storage_bucket or job.storage_bucket or self.settings.supabase_storage_bucket,
+            object_key=object_key,
+            asset_kind=asset_kind,
+            content_type=content_type,
+        )
+        self.client.request(
+            "POST",
+            "job_assets",
+            params={"on_conflict": "storage_bucket,object_key"},
+            json={
+                "job_id": asset.job_id,
+                "storage_bucket": asset.storage_bucket,
+                "object_key": asset.object_key,
+                "asset_kind": asset.asset_kind,
+                "content_type": asset.content_type,
+            },
+            prefer="resolution=merge-duplicates,return=representation",
+        )
+        return asset
+
+    def list_assets(self, job_id: str) -> list[JobAsset]:
+        rows = self.client.request(
+            "GET",
+            "job_assets",
+            params={"job_id": f"eq.{job_id}", "select": "*", "order": "created_at.asc"},
+        )
+        return [
+            JobAsset(
+                job_id=row["job_id"],
+                storage_bucket=row.get("storage_bucket") or "",
+                object_key=row.get("object_key") or "",
+                asset_kind=row.get("asset_kind") or "",
+                content_type=row.get("content_type"),
+                created_at=row.get("created_at") or _utcnow(),
+            )
+            for row in rows or []
+        ]
+
+    def log_hitl_decision(self, job_id: str, decision_type: str, payload: dict[str, Any]) -> None:
+        self.client.request(
+            "POST",
+            "hitl_decisions",
+            json={
+                "job_id": job_id,
+                "decision_type": decision_type,
+                "payload": payload,
+            },
+        )
+
+    def save_glossary(self, job_id: str, glossary: dict[str, str]) -> None:
+        self.client.request(
+            "POST",
+            "glossary_audit_logs",
+            json={"job_id": job_id, "glossary": glossary},
+        )
+        for source_term, target_term in glossary.items():
+            if not source_term:
+                continue
+            self.client.request(
+                "POST",
+                "glossary_entries",
+                params={"on_conflict": "job_id,source_term"},
+                json={
+                    "job_id": job_id,
+                    "source_term": source_term,
+                    "target_term": target_term,
+                },
+                prefer="resolution=merge-duplicates",
+            )
+
+    def ping(self) -> bool:
+        self.client.request("GET", "jobs", params={"select": "job_id", "limit": "1"})
+        return True
+
+    @staticmethod
+    def _to_row(record: JobRecord) -> dict[str, Any]:
+        return {
+            "job_id": record.job_id,
+            "status": record.status,
+            "stage": record.stage,
+            "progress": record.progress,
+            "storage_bucket": record.storage_bucket,
+            "source_key": record.source_key,
+            "source_md_key": record.source_md_key,
+            "translated_md_key": record.translated_md_key,
+            "output_key": record.output_key,
+            "error": record.error,
+            "hitl": record.hitl,
+            "cache": record.cache,
+            "created_at": record.created_at,
+            "updated_at": record.updated_at,
+        }
+
+    @staticmethod
+    def _from_row(row: dict[str, Any]) -> JobRecord:
+        return JobRecord(
+            job_id=row["job_id"],
+            status=row.get("status") or "created",
+            stage=row.get("stage") or "created",
+            progress=float(row.get("progress") or 0.0),
+            storage_bucket=row.get("storage_bucket") or "",
+            source_key=row.get("source_key") or "",
+            source_md_key=row.get("source_md_key"),
+            translated_md_key=row.get("translated_md_key"),
+            output_key=row.get("output_key"),
+            error=row.get("error"),
+            hitl=row.get("hitl"),
+            cache=row.get("cache") or {},
+            created_at=row.get("created_at") or _utcnow(),
+            updated_at=row.get("updated_at") or _utcnow(),
+        )

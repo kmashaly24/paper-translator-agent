@@ -12,9 +12,6 @@ from helpers.config import Settings
 from tests.fakes import FakeStorage
 from utils.pdf_parser import (
     PdfParser,
-    _match_tables_strict,
-    _strip_adjacent_diagram_text,
-    is_complex_table_html,
     map_structured_items,
     normalize_remote_parse,
     number_reference_entries,
@@ -316,99 +313,64 @@ def test_fix6_bidi_isolates_cross_references_urls_and_prevents_wwmt() -> None:
     assert "WWMT" not in repaired
 
 
-# --- 7. End-to-end PDF fallback for raster+vector figures, wrapped URLs, BiDi x-order, and complex tables ---
+# --- 7. End-to-end Docling structured items: figures, tables, BiDi visual order, and zero index drift ---
 
 
-def _build_synthetic_academic_pdf() -> bytes:
-    """Create a generic 3-page PDF with 1 raster figure, 1 vector diagram, and 1 bordered table."""
-    import pymupdf
-
-    doc = pymupdf.open()
-    # Page 1: raster figure
-    p1 = doc.new_page(width=595, height=842)
-    p1.insert_text((72, 60), "1 Introduction", fontsize=14)
-    p1.insert_image(pymupdf.Rect(120, 100, 420, 300), stream=_TINY_PNG)
-    p1.insert_text((120, 320), "Figure 1: Embedded raster architecture diagram.", fontsize=10)
-
-    # Page 2: vector graphic diagram with heading above and caption below
-    p2 = doc.new_page(width=595, height=842)
-    p2.insert_text((72, 70), "Visualizations", fontsize=14)
-    shape = p2.new_shape()
-    shape.draw_rect(pymupdf.Rect(120, 100, 460, 280))
-    shape.draw_line(pymupdf.Point(140, 140), pymupdf.Point(440, 240))
-    shape.draw_line(pymupdf.Point(140, 240), pymupdf.Point(440, 140))
-    shape.draw_rect(pymupdf.Rect(240, 160, 340, 220))
-    shape.finish(color=(0.1, 0.3, 0.7), fill=(0.9, 0.94, 1.0), width=1.5)
-    shape.commit()
-    p2.insert_text((120, 305), "Figure 2: Vector attention diagram.", fontsize=10)
-
-    # Page 3: bordered multi-row table
-    p3 = doc.new_page(width=595, height=842)
-    p3.insert_text((72, 70), "Table 1: Benchmark comparison across models.", fontsize=10)
-    tshape = p3.new_shape()
-    xs = [80, 240, 330, 420, 510]
-    ys = [100, 130, 160, 190, 220]
-    for y in ys:
-        tshape.draw_line(pymupdf.Point(xs[0], y), pymupdf.Point(xs[-1], y))
-    for x in xs:
-        tshape.draw_line(pymupdf.Point(x, ys[0]), pymupdf.Point(x, ys[-1]))
-    tshape.finish(color=(0, 0, 0), width=1.0)
-    tshape.commit()
-    rows = [
-        ["Model", "Metric A", "Metric B", "Cost"],
-        ["Baseline", "24.6", "39.2", "1.0e20"],
-        ["Ensemble", "26.3", "41.1", "1.8e20"],
-        ["Ours", "28.4", "41.8", "2.3e19"],
-    ]
-    for r_idx, row in enumerate(rows):
-        for c_idx, cell in enumerate(row):
-            p3.insert_text((xs[c_idx] + 8, ys[r_idx] + 20), cell, fontsize=10)
-
-    pdf_bytes = doc.tobytes()
-    doc.close()
-    return pdf_bytes
-
-
-def test_fix7_pdf_fallback_maps_all_image_comments_and_crops_complex_tables(tmp_path: Path) -> None:
-    pdf_bytes = _build_synthetic_academic_pdf()
+def test_fix7_docling_structured_items_render_all_figures_and_tables_in_playwright(tmp_path: Path) -> None:
     storage = FakeStorage()
     settings = _settings(tmp_path)
+    fig1_png = _TINY_PNG + b"FIG1"
+    fig2_png = _TINY_PNG + b"FIG2"
+    tbl1_png = _TINY_PNG + b"TBL1"
 
-    class _MarkdownOnlyExtractor:
+    class _DoclingItemsExtractor:
         def extract(self, pdf_path: Path, image_dir: Path) -> dict[str, Any]:
             return normalize_remote_parse(
                 {
-                    "markdown": (
-                        "# Test Paper\n\n"
-                        "Intro.\n\n"
-                        "<!-- image -->\n\n"
-                        "Figure 1: Embedded raster architecture diagram.\n\n"
-                        "<!-- image -->\n\n"
-                        "Figure 2: Vector attention diagram.\n\n"
-                        "| Model | Metric A | Metric B | Cost |\n"
-                        "| --- | --- | --- | --- |\n"
-                        "| Baseline | 24.6 | 39.2 | 1.0e20 |\n"
-                        "| Ensemble | 26.3 | 41.1 | 1.8e20 |\n"
-                        "| Ours | 28.4 | 41.8 | 2.3e19 |\n"
-                    )
+                    "items": [
+                        {"type": "heading", "level": 1, "text": "Test Paper", "page": 1},
+                        {"type": "text", "text": "Intro paragraph.", "page": 1},
+                        {
+                            "type": "figure",
+                            "self_ref": "#/pictures/0",
+                            "page": 1,
+                            "bbox": [100, 100, 420, 300],
+                            "caption": "Figure 1: Architecture.",
+                            "image_base64": base64.b64encode(fig1_png).decode("ascii"),
+                        },
+                        {
+                            "type": "figure",
+                            "self_ref": "#/pictures/1",
+                            "page": 2,
+                            "bbox": [100, 100, 420, 300],
+                            "caption": "Figure 2: Results.",
+                            "image_base64": base64.b64encode(fig2_png).decode("ascii"),
+                        },
+                        {
+                            "type": "table",
+                            "self_ref": "#/tables/0",
+                            "page": 3,
+                            "bbox": [80, 100, 510, 220],
+                            "caption": "Table 1: Benchmark results.",
+                            "html": '<table><tr><th colspan="2">BLEU</th></tr><tr><td>28.4</td><td>41.8</td></tr></table>',
+                            "image_base64": base64.b64encode(tbl1_png).decode("ascii"),
+                        },
+                    ]
                 },
                 image_dir,
             )
 
-    parser = PdfParser(settings, storage, extractor=_MarkdownOnlyExtractor())  # type: ignore[arg-type]
-    parsed = parser.parse_and_store("job_fallback", pdf_bytes)
+    parser = PdfParser(settings, storage, extractor=_DoclingItemsExtractor())  # type: ignore[arg-type]
+    parsed = parser.parse_and_store("job_docling", b"%PDF-1.4 mock")
 
     assert "<!-- image -->" not in parsed.markdown
     assert len(parsed.figure_manifest) == 2
     assert len(parsed.table_manifest) == 1
-    assert "{{FIG_001}}" in parsed.markdown
-    assert "{{FIG_002}}" in parsed.markdown
-    assert "{{TABLE_001}}" in parsed.markdown
-    for fig in parsed.figure_manifest:
-        assert storage.download(fig["key"]).startswith(b"\x89PNG")
-    assert storage.download(parsed.table_manifest[0]["key"]).startswith(b"\x89PNG")
+    assert storage.download(parsed.figure_manifest[0]["key"]) == fig1_png
+    assert storage.download(parsed.figure_manifest[1]["key"]) == fig2_png
+    assert storage.download(parsed.table_manifest[0]["key"]) == tbl1_png
 
-    work_dir = tmp_path / "render_fallback"
+    work_dir = tmp_path / "render_docling"
     work_dir.mkdir()
     renderer = PdfRenderer(settings, storage)
     local_assets = renderer._download_assets_parallel(
@@ -426,9 +388,8 @@ def test_fix7_pdf_fallback_maps_all_image_comments_and_crops_complex_tables(tmp_
     html_doc = renderer._to_html(prepared, work_dir=work_dir)
     assert "<!-- image -->" not in html_doc
     assert "<-- image" not in html_doc
-    # Every figure in figure_manifest renders an <img>, plus the cropped table image.
-    figure_imgs = html_doc.count('class="paper-figure"><img ')
-    assert figure_imgs == len(parsed.figure_manifest)
+    assert html_doc.count('class="paper-figure"><img ') == len(parsed.figure_manifest)
+    assert html_doc.count('class="paper-figure paper-table"><img ') == len(parsed.table_manifest)
     assert html_doc.count("<img ") == len(parsed.figure_manifest) + len(parsed.table_manifest)
 
     html_path = work_dir / "paper.html"
@@ -455,9 +416,7 @@ def test_fix7_pdf_fallback_maps_all_image_comments_and_crops_complex_tables(tmp_
             browser.close()
 
 
-def test_fix8_bidi_wrapped_urls_cross_refs_and_visual_pdf_ltr_order(tmp_path: Path) -> None:
-    import pymupdf
-
+def test_fix8_bidi_wrapped_urls_cross_refs_and_visual_ltr_order_in_chromium(tmp_path: Path) -> None:
     # Rejoins PDF line-wrapped URLs without merging ordinary trailing prose words.
     assert (
         repair_wrapped_urls("متاح على https://github.com/ tensorflow/tensor2tensor.")
@@ -486,52 +445,83 @@ def test_fix8_bidi_wrapped_urls_cross_refs_and_visual_pdf_ltr_order(tmp_path: Pa
     assert '<bdi dir="ltr">N = 6</bdi>' in html_doc
     assert '<bdi dir="ltr">https://github.com/tensorflow/tensor2tensor</bdi>' in html_doc
 
-    # Verify visual LTR x-coordinates in the actual Playwright-rendered PDF.
-    pdf_bytes = renderer.render("job_bidi", sample_md)
-    with pymupdf.open(stream=pdf_bytes, filetype="pdf") as doc:
-        words = doc[0].get_text("words")
-        by_text: dict[str, list[tuple[float, float]]] = {}
-        for x0, y0, _x1, _y1, word, *_ in words:
-            by_text.setdefault(word.strip(".,:"), []).append((float(x0), float(y0)))
+    # Verify visual LTR glyph ordering directly in Playwright Chromium via DOM Range rects.
+    html_path = tmp_path / "bidi.html"
+    html_path.write_text(html_doc, encoding="utf-8")
+    allowed_roots = (tmp_path.resolve(), renderer.assets_dir.resolve())
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        try:
+            ctx = browser.new_context(java_script_enabled=True, offline=True)
+            page = ctx.new_page()
+            page.route(
+                "**/*",
+                lambda r: r.continue_()
+                if _is_allowed_browser_url(r.request.url, allowed_roots)
+                else r.abort("blockedbyclient"),
+            )
+            page.goto(html_path.resolve().as_uri(), wait_until="networkidle")
+            checks = page.evaluate(
+                """() => {
+                    const results = {};
+                    for (const bdi of document.querySelectorAll('bdi')) {
+                        const txt = bdi.textContent || '';
+                        const style = getComputedStyle(bdi);
+                        const node = bdi.firstChild;
+                        if (!node || node.nodeType !== 3) continue;
+                        const parts = txt.split(' ');
+                        if (parts.length === 2 && ['Figure', 'Table', 'Section'].includes(parts[0])) {
+                            const r1 = document.createRange();
+                            r1.setStart(node, 0);
+                            r1.setEnd(node, parts[0].length);
+                            const r2 = document.createRange();
+                            r2.setStart(node, parts[0].length + 1);
+                            r2.setEnd(node, txt.length);
+                            results[txt] = {
+                                dir: style.direction,
+                                leftX: r1.getBoundingClientRect().left,
+                                rightX: r2.getBoundingClientRect().left,
+                            };
+                        }
+                    }
+                    return results;
+                }"""
+            )
+            for ref in ("Figure 1", "Table 2", "Section 22"):
+                assert ref in checks, f"Missing {ref} in {checks}"
+                assert checks[ref]["dir"] == "ltr"
+                assert checks[ref]["leftX"] < checks[ref]["rightX"], f"{ref} inverted: {checks[ref]}"
+        finally:
+            browser.close()
 
-        def _assert_ltr(left: str, right: str) -> None:
-            assert left in by_text and right in by_text, f"Missing {left} or {right} in {list(by_text)}"
-            lx, ly = by_text[left][0]
-            # Pick right token on the same line
-            same_line = [rx for rx, ry in by_text[right] if abs(ry - ly) < 5]
-            assert same_line, f"{right} not on same line as {left}"
-            assert lx < same_line[0], f"Expected {left} ({lx}) left of {right} ({same_line[0]})"
 
-        _assert_ltr("Figure", "1")
-        _assert_ltr("Table", "2")
-        _assert_ltr("Section", "22")
-        assert any("https://github.com/tensorflow/tensor2tensor" in w[4] for w in words)
-
-
-def test_fix9_complex_table_detection_and_cropped_image_rendering(tmp_path: Path) -> None:
-    assert is_complex_table_html('<table><tr><th colspan="2">BLEU</th></tr></table>') is True
-    assert is_complex_table_html('<table><tr><td rowspan="3">(A)</td><td>1</td></tr></table>') is True
-    assert is_complex_table_html("<table><tr><td>Line 1<br/>Line 2</td></tr></table>") is True
-    assert is_complex_table_html("<table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table>") is False
-
-    pdf_bytes = _build_synthetic_academic_pdf()
+def test_fix9_complex_docling_table_renders_cropped_png_instead_of_flattened_html(tmp_path: Path) -> None:
     storage = FakeStorage()
     settings = _settings(tmp_path)
+    tbl_png = _TINY_PNG + b"COMPLEX_TABLE"
 
-    class _ImagelessComplexTableExtractor:
+    class _DoclingComplexTableExtractor:
         def extract(self, pdf_path: Path, image_dir: Path) -> dict[str, Any]:
             return normalize_remote_parse(
                 {
-                    "markdown": "# Paper\n\n<table><tr><th colspan=\"2\">Model</th><th>Metric A</th><th>Cost</th></tr><tr><td>Ours</td><td>big</td><td>28.4</td><td>2.3e19</td></tr></table>\n",
+                    "markdown": "# Paper\n\n| Model | EN-DE | EN-FR |\n| --- | --- | --- |\n| Ours | 28.4 | 41.8 |\n",
+                    "tables": [
+                        {
+                            "page": 8,
+                            "caption": "Table 2: Translation benchmarks.",
+                            "html": '<table><tr><th rowspan="2">Model</th><th colspan="2">BLEU</th></tr><tr><td>Ours</td><td>28.4</td><td>41.8</td></tr></table>',
+                            "image_base64": base64.b64encode(tbl_png).decode("ascii"),
+                        }
+                    ],
                 },
                 image_dir,
             )
 
-    parser = PdfParser(settings, storage, extractor=_ImagelessComplexTableExtractor())  # type: ignore[arg-type]
-    parsed = parser.parse_and_store("job_complex_table", pdf_bytes)
+    parser = PdfParser(settings, storage, extractor=_DoclingComplexTableExtractor())  # type: ignore[arg-type]
+    parsed = parser.parse_and_store("job_complex_table", b"%PDF-1.4 mock")
     assert len(parsed.table_manifest) == 1
     assert parsed.table_manifest[0].get("key")
-    assert storage.download(parsed.table_manifest[0]["key"]).startswith(b"\x89PNG")
+    assert storage.download(parsed.table_manifest[0]["key"]) == tbl_png
 
     work_dir = tmp_path / "render_complex_table"
     work_dir.mkdir()
@@ -604,20 +594,6 @@ def test_fix10_zero_index_drift_with_mixed_tables_skipped_items_and_figures(tmp_
     assert md.index("Before Table A.") < md.index("{{TABLE_001}}") < md.index("Before Empty Table.")
     assert md.index("Before Table C.") < md.index("{{TABLE_002}}")
 
-    # Verify strict 1-to-1 PDF table matching NEVER steals Table 2's region for an unmatched Table 1.
-    assignments = _match_tables_strict(
-        [
-            "| Unmatched | OnlyInMd |\n| --- | --- |\n| foo | bar |",
-            "| Parser | Training | WSJ |\n| --- | --- | --- |\n| Petrov | semi | 90.4 |",
-        ],
-        [
-            {"page": 10, "tokens": {"parser", "training", "wsj", "petrov", "semi", "90"}},
-            {"page": 13, "tokens": {"making", "difficult", "laws", "spirit"}},
-        ],
-    )
-    assert 0 not in assignments, "Unmatched Table 1 must NOT steal Table 2 or Figure region"
-    assert assignments[1] == 0, "Table 2 must bind strictly to its matching PDF table region"
-
     # Verify renderer binds each placeholder strictly by manifest key (never cross-kind media collision).
     storage = FakeStorage()
     for item in mapped["media_files"]:
@@ -648,7 +624,7 @@ def test_fix10_zero_index_drift_with_mixed_tables_skipped_items_and_figures(tmp_
 # --- 11. Suppress inner diagram OCR/text leakage while keeping captions & body text ---
 
 
-def test_fix11_suppress_inner_diagram_text_in_structured_and_fallback_paths() -> None:
+def test_fix11_suppress_inner_diagram_and_table_child_text_in_docling_items() -> None:
     mapped = map_structured_items(
         [
             {"type": "heading", "text": "3.1 Architecture", "level": 2, "page": 2, "bbox": [72, 60, 260, 80]},
@@ -665,7 +641,17 @@ def test_fix11_suppress_inner_diagram_text_in_structured_and_fallback_paths() ->
             {"type": "text", "text": "Softmax", "page": 2, "bbox": [210, 110, 270, 130]},
             # Caption item -> attached to figure, not duplicated
             {"type": "caption", "text": "Figure 1: Model overview.", "page": 2, "bbox": [100, 330, 420, 345]},
-            # Normal body paragraph outside figure bbox -> must be preserved
+            {
+                "type": "table",
+                "self_ref": "#/tables/0",
+                "caption": "Table 1: Results.",
+                "html": "<table><tr><th>A</th></tr><tr><td>1</td></tr></table>",
+                "page": 2,
+                "bbox": [100, 420, 420, 520],
+            },
+            # Child of table by parent ref -> must be dropped
+            {"type": "text", "text": "Leaked table cell", "parent": "#/tables/0", "page": 2, "bbox": [120, 450, 200, 470]},
+            # Normal body paragraph outside figure/table bbox -> must be preserved
             {
                 "type": "text",
                 "text": "The encoder stacks identical layers as shown in Figure 1.",
@@ -675,30 +661,13 @@ def test_fix11_suppress_inner_diagram_text_in_structured_and_fallback_paths() ->
         ]
     )
     assert "{{FIG_001}}" in mapped["markdown"]
+    assert "{{TABLE_001}}" in mapped["markdown"]
     assert "Add & Norm" not in mapped["markdown"]
     assert "Softmax" not in mapped["markdown"]
+    assert "Leaked table cell" not in mapped["markdown"]
     assert "The encoder stacks identical layers as shown in Figure 1." in mapped["markdown"]
     assert mapped["figure_manifest"][0]["caption"] == "Figure 1: Model overview."
-
-    # Fallback adjacency cleaner drops inner diagram labels but preserves captions, numbered headings & prose.
-    raw_md = (
-        "## Scaled Dot-Product Attention\n\n"
-        "{{FIG_001}}\n\n"
-        "Input-Input Layer5\n\n"
-        "Figure 1: Attention head diagram.\n\n"
-        "## 3.2.1 Scaled Dot-Product Attention\n\n"
-        "This paragraph explains the attention computation in full detail.\n"
-    )
-    cleaned = _strip_adjacent_diagram_text(
-        raw_md,
-        {"{{FIG_001}}": "scaled dot-product attention multi-head attention"},
-    )
-    assert "## Scaled Dot-Product Attention\n" not in cleaned
-    assert "Input-Input Layer5" not in cleaned
-    assert "{{FIG_001}}" in cleaned
-    assert "Figure 1: Attention head diagram." in cleaned
-    assert "## 3.2.1 Scaled Dot-Product Attention" in cleaned
-    assert "This paragraph explains the attention computation in full detail." in cleaned
+    assert mapped["table_manifest"][0]["caption"] == "Table 1: Results."
 
 
 # --- 12. Sanitized HTML preserves <bdi dir="ltr"> around cross-references ---

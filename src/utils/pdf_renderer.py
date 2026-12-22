@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import html
+import logging
+import os
 import re
 from pathlib import Path
 from urllib.parse import unquote, urlparse
@@ -21,6 +23,8 @@ from utils.placeholders import (
 )
 from utils.temp_cleanup import cleanup_temp_dir
 
+logger = logging.getLogger(__name__)
+
 REFERENCES_HEADING_RE = re.compile(
     r"(^|\n)(#{1,3}\s*)?(المراجع\s*\(References\)|References|Bibliography)\s*$",
     re.IGNORECASE | re.MULTILINE,
@@ -39,11 +43,37 @@ ALLOWED_HTML_TAGS = {
 CLEAN_CONTENT_TAGS = {"script", "style", "iframe", "object", "embed", "noscript"}
 ALLOWED_HTML_ATTRIBUTES = {
     "*": {"class", "dir", "lang"},
-    "img": {"src", "alt"},
+    "img": {"src", "alt", "width", "height"},
     "a": {"href", "title"},
     "td": {"colspan", "rowspan"},
     "th": {"colspan", "rowspan"},
 }
+
+_REAL_HTML_TAG_RE = re.compile(r"(</?[A-Za-z][A-Za-z0-9]*(?:\s[^<>]*)?/?>)")
+_HTML_TOKEN_OR_ENTITY_RE = re.compile(
+    r"(<[^>]+>|&(?:[A-Za-z][A-Za-z0-9]+|#\d+|#x[0-9A-Fa-f]+);)"
+)
+_TRAILING_EQ_TAG_RE = re.compile(r"(?:\s*&\s*)+\(\s*([A-Za-z0-9.\-]+)\s*\)\s*$")
+_TRAILING_LINEBREAK_RE = re.compile(r"(?:\\q?quad\s*)*\\\\\s*$")
+_UNESCAPED_AMP_RE = re.compile(r"(?<!\\)&")
+_DOUBLE_ESCAPED_HTML_RE = re.compile(r"&amp;(amp|lt|gt|quot|apos|nbsp|#\d+|#x[0-9A-Fa-f]+);", re.IGNORECASE)
+_TABLE_BLOCK_RE = re.compile(r"<table\b[^>]*>.*?</table>", re.IGNORECASE | re.DOTALL)
+_ROW_RE = re.compile(r"(<tr\b[^>]*>)(.*?)(</tr>)", re.IGNORECASE | re.DOTALL)
+_CELL_RE = re.compile(r"<(th|td)([^>]*)>(.*?)</\1>", re.IGNORECASE | re.DOTALL)
+_DUP_REF_NUM_RE = re.compile(r"^(\[\d+\])\s+\1(?=\s|$)")
+_REF_LINE_START_RE = re.compile(r"^\[\d+\]\s+")
+_WORD_CHAR_RE = re.compile(r"[A-Za-z\u0600-\u06FF]{2,}")
+
+
+def _path_is_within(path: Path, root: Path) -> bool:
+    try:
+        if path.is_relative_to(root):
+            return True
+    except ValueError:
+        pass
+    norm_path = os.path.normcase(str(path))
+    norm_root = os.path.normcase(str(root))
+    return norm_path == norm_root or norm_path.startswith(norm_root + os.sep)
 
 
 def _file_uri_to_path(uri: str) -> Path | None:
@@ -63,7 +93,122 @@ def _is_allowed_browser_url(url: str, allowed_roots: tuple[Path, ...]) -> bool:
     path = _file_uri_to_path(url)
     if path is None:
         return False
-    return any(path.is_relative_to(root) for root in allowed_roots)
+    return any(_path_is_within(path, root) for root in allowed_roots)
+
+
+def normalize_latex_for_katex(latex: str, *, display: bool = True) -> str:
+    """Normalize Docling/CodeFormula LaTeX so KaTeX renders equations crisply."""
+    text = html.unescape(latex or "").replace("\\$", "$").strip()
+    if not text:
+        return ""
+
+    # Strip stray equation-number alignment artifacts like "& & ( 1 )" into \tag{1}.
+    eq_tag: str | None = None
+    tag_match = _TRAILING_EQ_TAG_RE.search(text)
+    if tag_match:
+        eq_tag = tag_match.group(1)
+        text = text[: tag_match.start()].strip()
+
+    # Strip stray trailing line breaks with nothing following them.
+    text = _TRAILING_LINEBREAK_RE.sub("", text).strip()
+
+    # Wrap multi-line or aligned equations containing & or \\ in \begin{aligned}...\end{aligned}.
+    has_env = "\\begin{" in text
+    needs_aligned = (not has_env) and (bool(_UNESCAPED_AMP_RE.search(text)) or "\\\\" in text)
+    if needs_aligned:
+        text = f"\\begin{{aligned}}\n{text}\n\\end{{aligned}}"
+
+    if eq_tag and display:
+        text = f"{text} \\tag{{{eq_tag}}}"
+    return text
+
+
+def _normalize_table_html_entities(table_html: str) -> str:
+    cleaned = table_html or ""
+    for _ in range(3):
+        updated = _DOUBLE_ESCAPED_HTML_RE.sub(r"&\1;", cleaned)
+        if updated == cleaned:
+            break
+        cleaned = updated
+    return cleaned
+
+
+def _collapse_repeated_table_spans(html_text: str) -> str:
+    """Merge repeated adjacent identical cells produced when Markdown flattens colspan."""
+
+    def _strip_tags_text(inner: str) -> str:
+        plain = re.sub(r"<[^>]+>", "", inner)
+        return re.sub(r"\s+", " ", html.unescape(plain)).strip()
+
+    def _fix_row(row_match: re.Match[str]) -> str:
+        open_tr, inner, close_tr = row_match.group(1), row_match.group(2), row_match.group(3)
+        if re.search(r"\b(?:colspan|rowspan)\s*=", inner, re.IGNORECASE):
+            return row_match.group(0)
+        cells = list(_CELL_RE.finditer(inner))
+        if len(cells) < 2:
+            return row_match.group(0)
+
+        out: list[str] = []
+        i = 0
+        while i < len(cells):
+            tag = cells[i].group(1).lower()
+            attrs = cells[i].group(2)
+            body = cells[i].group(3)
+            norm = _strip_tags_text(body)
+            span = 1
+            if norm:
+                while (
+                    i + span < len(cells)
+                    and cells[i + span].group(1).lower() == tag
+                    and _strip_tags_text(cells[i + span].group(3)) == norm
+                ):
+                    span += 1
+            # Merge any repeated header cells (<th>), or >= 3 repeated word-bearing <td> banner cells.
+            should_merge = span > 1 and (
+                tag == "th" or (span >= 3 and bool(_WORD_CHAR_RE.search(norm)))
+            )
+            if should_merge:
+                out.append(f'<{tag}{attrs} colspan="{span}">{body}</{tag}>')
+                i += span
+            else:
+                out.append(cells[i].group(0))
+                i += 1
+        return f"{open_tr}{''.join(out)}{close_tr}"
+
+    def _fix_table(table_match: re.Match[str]) -> str:
+        return _ROW_RE.sub(_fix_row, table_match.group(0))
+
+    return _TABLE_BLOCK_RE.sub(_fix_table, html_text or "")
+
+
+def _format_references_markdown(references_md: str) -> str:
+    """Ensure references never duplicate [N] [N] and each entry is its own paragraph."""
+    lines = (references_md or "").splitlines()
+    blocks: list[str] = []
+    current: list[str] = []
+
+    def _flush() -> None:
+        if current:
+            blocks.append("\n".join(current).strip())
+            current.clear()
+
+    for raw_line in lines:
+        stripped = raw_line.strip()
+        if not stripped:
+            _flush()
+            continue
+        if stripped.startswith("#"):
+            _flush()
+            blocks.append(stripped)
+            continue
+        cleaned = _DUP_REF_NUM_RE.sub(r"\1", stripped)
+        if _REF_LINE_START_RE.match(cleaned):
+            _flush()
+            current.append(cleaned)
+        else:
+            current.append(cleaned)
+    _flush()
+    return "\n\n".join(blocks)
 
 
 def sanitize_rendered_html(html_text: str, *, work_dir: Path | None = None) -> str:
@@ -75,7 +220,7 @@ def sanitize_rendered_html(html_text: str, *, work_dir: Path | None = None) -> s
             path = _file_uri_to_path(value)
             if path is None:
                 return None
-            if resolved_work is not None and not path.is_relative_to(resolved_work):
+            if resolved_work is not None and not _path_is_within(path, resolved_work):
                 return None
             return value
         if element == "a" and attribute == "href":
@@ -211,7 +356,7 @@ class PdfRenderer:
                 caption = html.escape(item.get("caption_ar") or item.get("caption") or "")
                 key = item.get("key")
                 caption_html = f"<figcaption>{caption}</figcaption>" if caption else ""
-                table_html = item.get("html") or ""
+                table_html = _normalize_table_html_entities(item.get("html") or "")
                 if not key and table_html:
                     return f'\n<figure class="paper-figure paper-table">{table_html}{caption_html}</figure>\n'
                 if not key:
@@ -237,8 +382,9 @@ class PdfRenderer:
                     work_dir=work_dir,
                     local_assets=local_assets,
                 )
-            latex = html.unescape(item.get("latex") or token).replace("\\$", "$")
-            css = "math-display" if item.get("display", True) else "math-inline"
+            display = bool(item.get("display", True))
+            latex = normalize_latex_for_katex(item.get("latex") or token, display=display)
+            css = "math-display" if display else "math-inline"
             tag = "div" if css == "math-display" else "span"
             return f'<{tag} class="{css}" dir="ltr">{html.escape(latex)}</{tag}>'
 
@@ -287,13 +433,15 @@ class PdfRenderer:
             escape_comparisons(unescape_markup(body_md)),
             extensions=["extra", "sane_lists", "tables", "fenced_code"],
         )
+        body_html = _collapse_repeated_table_spans(body_html)
         body_html = sanitize_rendered_html(wrap_bidi_html(body_html), work_dir=work_dir)
         references_html = ""
         appendix_html = ""
         references_md, appendix_md = split_references_and_appendix(references_md)
         if references_md:
+            formatted_refs = _format_references_markdown(unescape_markup(references_md))
             references_html = markdown_lib.markdown(
-                unescape_markup(references_md),
+                formatted_refs,
                 extensions=["extra", "sane_lists", "tables", "fenced_code"],
             )
             references_html = sanitize_rendered_html(
@@ -305,10 +453,17 @@ class PdfRenderer:
                 escape_comparisons(unescape_markup(appendix_md)),
                 extensions=["extra", "sane_lists", "tables", "fenced_code"],
             )
+            appendix_html = _collapse_repeated_table_spans(appendix_html)
             appendix_html = sanitize_rendered_html(wrap_bidi_html(appendix_html), work_dir=work_dir)
 
         katex_css = (self.katex_dir / "katex.min.css").resolve().as_uri()
         katex_js = (self.katex_dir / "katex.min.js").resolve().as_uri()
+        auto_render_path = self.katex_dir / "auto-render.min.js"
+        auto_render_tag = (
+            f'\n  <script src="{auto_render_path.resolve().as_uri()}"></script>'
+            if auto_render_path.is_file()
+            else ""
+        )
         naskh = (self.fonts_dir / "NotoNaskhArabic-Regular.ttf").resolve().as_uri()
         naskh_bold = (self.fonts_dir / "NotoNaskhArabic-Bold.ttf").resolve().as_uri()
         sans = (self.fonts_dir / "NotoSans-Regular.ttf").resolve().as_uri()
@@ -319,7 +474,7 @@ class PdfRenderer:
 <head>
   <meta charset="utf-8" />
   <link rel="stylesheet" href="{katex_css}" />
-  <script src="{katex_js}"></script>
+  <script src="{katex_js}"></script>{auto_render_tag}
   <style>
     @font-face {{
       font-family: "Noto Naskh Arabic";
@@ -367,6 +522,10 @@ class PdfRenderer:
       unicode-bidi: isolate;
       font-family: "Noto Sans", sans-serif;
     }}
+    bdi, a {{
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }}
     .math-display {{
       display: block;
       margin: 0.8rem 0;
@@ -389,15 +548,27 @@ class PdfRenderer:
       direction: ltr;
       unicode-bidi: isolate;
       font-size: 10.5pt;
+      table-layout: auto;
+      word-wrap: break-word;
     }}
     th, td {{
       border: 1px solid #ccc;
       padding: 0.35rem 0.5rem;
     }}
+    th {{
+      background: #f5f7fa;
+      font-weight: 700;
+    }}
+    th[colspan], td[colspan] {{
+      text-align: center;
+    }}
     section.references {{
       direction: ltr;
       text-align: left;
       font-family: "Noto Sans", sans-serif;
+    }}
+    section.references p {{
+      margin: 0.35rem 0;
     }}
     @page {{
       size: A4;
@@ -409,15 +580,32 @@ class PdfRenderer:
 {references_html}
 {appendix_html}
 <script>
-  document.querySelectorAll(".math-inline, .math-display").forEach(function (node) {{
-    if (!window.katex) return;
-    try {{
-      katex.render(node.textContent.replace(/&lt;/g, "<").replace(/&gt;/g, ">"), node, {{
-        throwOnError: false,
-        displayMode: node.classList.contains("math-display")
+  (function () {{
+    if (window.katex) {{
+      document.querySelectorAll(".math-inline, .math-display").forEach(function (node) {{
+        try {{
+          katex.render(node.textContent, node, {{
+            throwOnError: false,
+            displayMode: node.classList.contains("math-display")
+          }});
+        }} catch (err) {{}}
       }});
-    }} catch (err) {{}}
-  }});
+    }}
+    if (window.renderMathInElement) {{
+      try {{
+        window.renderMathInElement(document.body, {{
+          delimiters: [
+            {{left: "$$", right: "$$", display: true}},
+            {{left: "\\\\[", right: "\\\\]", display: true}},
+            {{left: "\\\\(", right: "\\\\)", display: false}}
+          ],
+          throwOnError: false,
+          ignoredClasses: ["math-inline", "math-display", "katex"]
+        }});
+      }} catch (err) {{}}
+    }}
+    window.__katexRendered = true;
+  }})();
 </script>
 </body>
 </html>
@@ -454,17 +642,33 @@ class PdfRenderer:
             try:
                 context = browser.new_context(java_script_enabled=True, offline=True)
                 page = context.new_page()
+                page.on(
+                    "console",
+                    lambda msg: logger.warning("Chromium console [%s]: %s", msg.type, msg.text)
+                    if msg.type in {"error", "warning"}
+                    else None,
+                )
+                page.on(
+                    "pageerror",
+                    lambda err: logger.warning("Chromium pageerror: %s", err),
+                )
 
                 def _guard_route(route) -> None:
-                    if _is_allowed_browser_url(route.request.url, allowed_roots):
+                    url = route.request.url
+                    if _is_allowed_browser_url(url, allowed_roots):
                         route.continue_()
                     else:
+                        logger.warning("Blocked disallowed browser asset request: %s", url)
                         route.abort("blockedbyclient")
 
                 page.route("**/*", _guard_route)
                 page.goto(html_path.resolve().as_uri(), wait_until="networkidle", timeout=60_000)
                 try:
-                    page.wait_for_timeout(300)
+                    page.wait_for_function("window.__katexRendered === true", timeout=15_000)
+                except Exception:
+                    logger.warning("Timed out waiting for KaTeX rendering flag")
+                try:
+                    page.wait_for_timeout(150)
                 except Exception:
                     pass
                 return page.pdf(
@@ -489,11 +693,11 @@ def unescape_markup(text: str) -> str:
 
 
 def escape_comparisons(text: str) -> str:
-    """Keep k < n from being parsed as HTML after entity cleanup."""
-    parts = re.split(r"(<[^>]+>)", text or "")
+    """Keep k < n from being parsed as HTML while preserving real HTML tags."""
+    parts = _REAL_HTML_TAG_RE.split(text or "")
     escaped: list[str] = []
     for part in parts:
-        if part.startswith("<") and part.endswith(">"):
+        if _REAL_HTML_TAG_RE.fullmatch(part):
             escaped.append(part)
         else:
             escaped.append(part.replace("<", "&lt;").replace(">", "&gt;"))
@@ -515,9 +719,18 @@ def split_references_and_appendix(references_md: str) -> tuple[str, str]:
     return text[:split_at].rstrip(), text[split_at:].strip()
 
 
+_URL_RE = re.compile(r"https?://[^\s<>()\"'\]]+(?<![.,;:!?])")
+_CROSS_REF_RE = re.compile(
+    r"\b(?:Figures?|Figs?\.|Tables?|Tabs?\.|Sections?|Secs?\.|Equations?|Eqs?\.|"
+    r"Appendices|Appendix|Algorithms?|Alg\.|Theorems?|Lemmas?|Chapters?|Ch\.)\s+"
+    r"[A-Za-z0-9]+(?:\.[A-Za-z0-9]+)*",
+    re.IGNORECASE,
+)
+
 _BIDI_PATTERNS: tuple[re.Pattern[str], ...] = (
-    re.compile(r"https?://[^\s<]+"),
+    _URL_RE,
     re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}"),
+    _CROSS_REF_RE,
     re.compile(r"\b[A-Z]{2,}[A-Za-z0-9\-]*\s+\d{2,4}\b"),
     re.compile(r"[A-Za-z][A-Za-z0-9._\-]*\d+[A-Za-z0-9._\-]*"),
     re.compile(r"\b(?:[A-Z]+[a-z]+[A-Z][A-Za-z0-9]*|[A-Z]{2,}s?)\b"),
@@ -529,7 +742,7 @@ _BIDI_PATTERNS: tuple[re.Pattern[str], ...] = (
 
 
 def wrap_bidi_html(html_text: str) -> str:
-    """Isolate whole Latin/numeric runs. Never reverse strings manually."""
+    """Isolate whole Latin/numeric runs without mangling HTML tags, entities, or math."""
 
     def wrap_text(segment: str) -> str:
         placeholders: dict[str, str] = {}
@@ -546,27 +759,32 @@ def wrap_bidi_html(html_text: str) -> str:
             wrapped = wrapped.replace(key, value)
         return wrapped
 
-    parts = re.split(r"(<[^>]+>)", html_text or "")
+    parts = _HTML_TOKEN_OR_ENTITY_RE.split(html_text or "")
     wrapped: list[str] = []
-    skip_depth = 0
+    skip_stack: list[str] = []
     for part in parts:
+        if not part:
+            continue
         if part.startswith("<"):
             lowered = part.lower()
-            if (
-                lowered.startswith("<span")
-                or lowered.startswith("<bdi")
-                or lowered.startswith("<code")
-                or lowered.startswith("<pre")
-            ):
-                skip_depth += 1
-            elif (
-                lowered.startswith("</span")
-                or lowered.startswith("</bdi")
-                or lowered.startswith("</code")
-                or lowered.startswith("</pre")
-            ):
-                skip_depth = max(0, skip_depth - 1)
+            is_self_closing = lowered.endswith("/>")
+            tag_match = re.match(r"<\s*(/?)\s*([a-z0-9]+)", lowered)
+            if tag_match and not is_self_closing:
+                is_close, tag_name = bool(tag_match.group(1)), tag_match.group(2)
+                if not is_close:
+                    if tag_name in {"span", "bdi", "code", "pre", "script", "style"} or (
+                        tag_name == "div" and "math-display" in lowered
+                    ):
+                        skip_stack.append(tag_name)
+                    elif skip_stack and tag_name == skip_stack[-1]:
+                        skip_stack.append(tag_name)
+                elif skip_stack and tag_name == skip_stack[-1]:
+                    skip_stack.pop()
             wrapped.append(part)
             continue
-        wrapped.append(part if skip_depth else wrap_text(part))
+        if part.startswith("&") and part.endswith(";"):
+            # Preserve HTML entities (&lt;, &gt;, &amp;, etc.) untouched.
+            wrapped.append(part)
+            continue
+        wrapped.append(part if skip_stack else wrap_text(part))
     return "".join(wrapped)

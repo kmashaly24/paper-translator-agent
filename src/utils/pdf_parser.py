@@ -362,6 +362,10 @@ def share_figure_captions(markdown: str, figure_manifest: list[dict[str, Any]]) 
     return markdown
 
 
+_REF_ALREADY_NUMBERED_RE = re.compile(r"^\[\d+\]\s+")
+_REF_DUP_PREFIX_RE = re.compile(r"^(\[\d+\])\s+\1(?=\s|$)")
+
+
 def number_reference_entries(markdown: str) -> str:
     match = re.search(r"(?im)^##\s+references\s*$", markdown)
     if not match:
@@ -371,16 +375,23 @@ def number_reference_entries(markdown: str) -> str:
     next_heading = re.search(r"(?m)^##\s+", tail)
     refs = tail[: next_heading.start()] if next_heading else tail
     appendix = tail[next_heading.start() :] if next_heading else ""
-    numbered: list[str] = []
+    blocks: list[str] = []
     index = 0
     for line in refs.splitlines():
         stripped = line.strip()
+        if not stripped:
+            continue
         if stripped.startswith("- "):
-            index += 1
-            numbered.append(f"[{index}] {stripped[2:]}")
+            content = _REF_DUP_PREFIX_RE.sub(r"\1", stripped[2:].strip())
+            if _REF_ALREADY_NUMBERED_RE.match(content):
+                blocks.append(content)
+            else:
+                index += 1
+                blocks.append(f"[{index}] {content}")
         else:
-            numbered.append(line)
-    return head + "\n" + "\n".join(numbered).rstrip() + ("\n\n" + appendix.strip() + "\n" if appendix.strip() else "\n")
+            blocks.append(_REF_DUP_PREFIX_RE.sub(r"\1", stripped))
+    refs_body = "\n\n".join(blocks).rstrip()
+    return head + "\n\n" + refs_body + ("\n\n" + appendix.strip() + "\n" if appendix.strip() else "\n")
 
 
 class RemoteDoclingClient:
@@ -479,7 +490,11 @@ DATA_IMAGE_RE = re.compile(
     r"!\[(?P<alt>[^\]]*)\]\(data:image/(?:png|jpeg|jpg);base64,(?P<data>[A-Za-z0-9+/=\s]+)\)",
     re.IGNORECASE,
 )
+IMAGE_COMMENT_RE = re.compile(r"<!--\s*image\s*-->", re.IGNORECASE)
 HTML_TABLE_RE = re.compile(r"<table\b.*?</table>", re.IGNORECASE | re.DOTALL)
+MD_TABLE_BLOCK_RE = re.compile(
+    r"(?m)(?:^\|[^\n]+\|\s*\n)(?:^\|[\s:|-]+\|\s*\n)(?:^\|[^\n]+\|\s*(?:\n|$))+"
+)
 DISPLAY_MATH_RE = re.compile(r"\$\$(?P<latex>.+?)\$\$|\\\[(?P<bracket>.+?)\\\]", re.DOTALL)
 
 
@@ -562,7 +577,9 @@ def _materialize_remote_assets(
             page = int(item.get("page") or 0)
             if kind == "figure" and data:
                 token = add_figure(data, caption, page)
-                if token not in markdown:
+                if IMAGE_COMMENT_RE.search(markdown):
+                    markdown = IMAGE_COMMENT_RE.sub(token, markdown, count=1)
+                elif token not in markdown:
                     markdown += f"\n\n{token}\n"
             elif kind == "table":
                 index = len(tables) + 1
@@ -595,7 +612,9 @@ def _materialize_remote_assets(
                         bbox=[],
                     )
                 )
-                if token not in markdown:
+                if MD_TABLE_BLOCK_RE.search(markdown):
+                    markdown = MD_TABLE_BLOCK_RE.sub(f"{token}\n\n", markdown, count=1)
+                elif token not in markdown:
                     markdown += f"\n\n{token}\n"
     return markdown, media, figures, tables, maths
 
@@ -651,6 +670,82 @@ def _decode_image(value: str) -> bytes | None:
         return None
 
 
+def _populate_fallback_pdf_figures(
+    pdf_path: Path,
+    image_dir: Path,
+    extracted: dict[str, Any],
+) -> None:
+    """Fallback when remote Docling emits <!-- image --> comments without picture payloads."""
+    try:
+        import fitz
+    except ImportError:
+        return
+
+    image_dir.mkdir(parents=True, exist_ok=True)
+    markdown: str = extracted["markdown"]
+    media_files: list[dict[str, Any]] = list(extracted.get("media_files") or [])
+    figure_manifest: list[dict[str, Any]] = list(extracted.get("figure_manifest") or [])
+    seen_xrefs: set[int] = set()
+    extracted_images: list[tuple[int, bytes]] = []
+
+    try:
+        with fitz.open(str(pdf_path)) as doc:
+            for page_index, page in enumerate(doc, start=1):
+                for info in page.get_images(full=True):
+                    xref = int(info[0])
+                    if xref in seen_xrefs:
+                        continue
+                    seen_xrefs.add(xref)
+                    base = doc.extract_image(xref)
+                    width = int(base.get("width") or 0)
+                    height = int(base.get("height") or 0)
+                    img_bytes = base.get("image")
+                    if width < 80 or height < 80 or not isinstance(img_bytes, (bytes, bytearray)):
+                        continue
+                    if (base.get("ext") or "").lower() != "png":
+                        pix = fitz.Pixmap(doc, xref)
+                        if pix.n - pix.alpha > 3:
+                            pix = fitz.Pixmap(fitz.csRGB, pix)
+                        img_bytes = pix.tobytes("png")
+                    extracted_images.append((page_index, bytes(img_bytes)))
+    except Exception:
+        logger.warning("Fallback PDF figure extraction failed for %s", pdf_path, exc_info=True)
+        return
+
+    if not extracted_images:
+        return
+
+    for page_num, data in extracted_images:
+        if not IMAGE_COMMENT_RE.search(markdown):
+            break
+        fig_index = len(figure_manifest) + 1
+        token = fig_token(fig_index)
+        name = f"fig_{fig_index:03d}.png"
+        path = image_dir / name
+        path.write_bytes(data)
+        figure_manifest.append(
+            _figure_manifest_entry(index=fig_index, token=token, caption="", page=page_num, bbox=[])
+        )
+        media_files.append(
+            _media_entry(
+                path=path,
+                kind=StorageEnum.FIGURE.value,
+                page=page_num,
+                caption="",
+                bbox=[],
+                placeholder=token,
+                image_id=f"fig_{fig_index:03d}",
+                image_name=name,
+            )
+        )
+        markdown = IMAGE_COMMENT_RE.sub(token, markdown, count=1)
+
+    extracted["markdown"] = markdown
+    extracted["media_files"] = media_files
+    extracted["figure_manifest"] = figure_manifest
+    extracted["sections"] = split_parsed_sections(markdown)
+
+
 class PdfParser:
     def __init__(
         self,
@@ -672,6 +767,8 @@ class PdfParser:
 
         try:
             extracted = self.extractor.extract(pdf_path, image_dir)
+            if IMAGE_COMMENT_RE.search(extracted["markdown"]) and not extracted.get("figure_manifest"):
+                _populate_fallback_pdf_figures(pdf_path, image_dir, extracted)
             media = self._upload_media(job_id, extracted["media_files"], allowed_dir=image_dir)
             markdown = extracted["markdown"]
             source_md_key = self.storage.job_key(job_id, "source.md")

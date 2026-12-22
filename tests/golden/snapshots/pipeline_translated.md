@@ -4,7 +4,7 @@
 
 ## [ar] Abstract
 
-[ar] The dominant sequence transduction models are based on complex recurrent networks. Our model achieves 28.4 BLEU on the WWMT 2014 English-to-German task and 41.8 on English-to-French after 3.5 days, with dropout {{MATH_001}}.
+[ar] The dominant sequence transduction models are based on complex recurrent networks. Our model achieves 28.4 BLEU on the WMT 2014 English-to-German task and 41.8 on English-to-French after 3.5 days, with dropout {{MATH_001}}.
 
 ## [ar] 1 Introduction
 
@@ -17,7 +17,7 @@
 
 [ar] Recurrent models typically factor computation along the symbol positions of the input and output sequences. Aligning the positions to steps in computation time, they generate a sequence of hidden states ht, as a function of the previous hidden state ht-1 and the input for position t. This inherently sequential nature precludes parallelization.
 
-[ar] Attention mechanisms have become an integral part of compelling sequence modeling and transduction models in various tasks, allowing modeling of dependencies without regard to their distance in the input or output sequences [2, 19]. The Transformer reaches 28.4 BLEU on WWMT 2014 after 3.5 days on eight GPUs using tensor2tensor, compared with ConvS2S.
+[ar] Attention mechanisms have become an integral part of compelling sequence modeling and transduction models in various tasks, allowing modeling of dependencies without regard to their distance in the input or output sequences [2, 19]. The Transformer reaches 28.4 BLEU on WMT 2014 after 3.5 days on eight GPUs using tensor2tensor, compared with ConvS2S.
 
 [ar] In this work we propose the Transformer, a model architecture eschewing recurrence and instead relying entirely on an attention mechanism to draw global dependencies between input and output. Scaled Dot-Product Attention divides by {{MATH_002}} before the softmax, and masked logits are set to {{MATH_003}}. See https://github.com/tensorflow/tensor2tensor or mail avaswani@google.com for details. CJK_TRIGGER
 

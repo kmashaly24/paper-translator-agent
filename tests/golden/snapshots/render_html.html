@@ -4,6 +4,7 @@
   <meta charset="utf-8" />
   <link rel="stylesheet" href="file:///<ASSETS>/katex/katex.min.css" />
   <script src="file:///<ASSETS>/katex/katex.min.js"></script>
+  <script src="file:///<ASSETS>/katex/auto-render.min.js"></script>
   <style>
     @font-face {
       font-family: "Noto Naskh Arabic";
@@ -51,6 +52,10 @@
       unicode-bidi: isolate;
       font-family: "Noto Sans", sans-serif;
     }
+    bdi, a {
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
     .math-display {
       display: block;
       margin: 0.8rem 0;
@@ -73,15 +78,27 @@
       direction: ltr;
       unicode-bidi: isolate;
       font-size: 10.5pt;
+      table-layout: auto;
+      word-wrap: break-word;
     }
     th, td {
       border: 1px solid #ccc;
       padding: 0.35rem 0.5rem;
     }
+    th {
+      background: #f5f7fa;
+      font-weight: 700;
+    }
+    th[colspan], td[colspan] {
+      text-align: center;
+    }
     section.references {
       direction: ltr;
       text-align: left;
       font-family: "Noto Sans", sans-serif;
+    }
+    section.references p {
+      margin: 0.35rem 0;
     }
     @page {
       size: A4;
@@ -97,7 +114,7 @@
 
 <figure class="paper-figure"><img src="file:///<WORK_DIR>/fig_001.png" alt="{{FIG_001}}"><figcaption>الشكل 1: &lt;البنية&gt; &amp; المعمارية</figcaption></figure>
 
-<p>نلاحظ أن <bdi dir="ltr">k</bdi> &amp;<bdi dir="ltr">lt</bdi>; <bdi dir="ltr">n</bdi> وأن <bdi dir="ltr">n</bdi> &amp;<bdi dir="ltr">gt</bdi>; 0 دائماً، و <b> ليست وسماً، و &amp;<bdi dir="ltr">lt</bdi>; مزدوجة الهروب. انظر <bdi dir="ltr">Table 1</bdi> في النص.</b></p><b>
+<p>نلاحظ أن <bdi dir="ltr">k</bdi> &lt; <bdi dir="ltr">n</bdi> وأن <bdi dir="ltr">n</bdi> &gt; 0 دائماً، و <b> ليست وسماً، و &lt; مزدوجة الهروب. انظر <bdi dir="ltr">Table 1</bdi> في النص.</b></p><b>
 <figure class="paper-figure paper-table"><img src="file:///<WORK_DIR>/table_001.png" alt="{{TABLE_001}}"><figcaption>الجدول 1: التعقيد</figcaption></figure>
 
 <figure class="paper-figure paper-table"><table class="t"><tbody><tr><th><bdi dir="ltr">BLEU</bdi></th></tr><tr><td colspan="2"><bdi dir="ltr">28.4</bdi></td></tr></tbody></table><figcaption><bdi dir="ltr">Table 2</bdi>: <bdi dir="ltr">raw html</bdi></figcaption></figure>
@@ -108,16 +125,10 @@
 <p><span class="math-inline" dir="ltr">a &lt; b $x</span></p>
 <table>
 <thead>
-<tr>
-<th>عمود</th>
-<th>قيمة</th>
-</tr>
+<tr><th>عمود</th><th>قيمة</th></tr>
 </thead>
 <tbody>
-<tr>
-<td><bdi dir="ltr">BLEU</bdi></td>
-<td><bdi dir="ltr">28.4</bdi></td>
-</tr>
+<tr><td><bdi dir="ltr">BLEU</bdi></td><td><bdi dir="ltr">28.4</bdi></td></tr>
 </tbody>
 </table>
 <p><code>code_span(x)</code> و <strong>نص عريض</strong> و <em>مائل</em>.</p></b>
@@ -129,15 +140,32 @@
 
 <p>ملحق يذكر <bdi dir="ltr">Layer5</bdi> و <bdi dir="ltr">ByteNet</bdi>.</p>
 <script>
-  document.querySelectorAll(".math-inline, .math-display").forEach(function (node) {
-    if (!window.katex) return;
-    try {
-      katex.render(node.textContent.replace(/&lt;/g, "<").replace(/&gt;/g, ">"), node, {
-        throwOnError: false,
-        displayMode: node.classList.contains("math-display")
+  (function () {
+    if (window.katex) {
+      document.querySelectorAll(".math-inline, .math-display").forEach(function (node) {
+        try {
+          katex.render(node.textContent, node, {
+            throwOnError: false,
+            displayMode: node.classList.contains("math-display")
+          });
+        } catch (err) {}
       });
-    } catch (err) {}
-  });
+    }
+    if (window.renderMathInElement) {
+      try {
+        window.renderMathInElement(document.body, {
+          delimiters: [
+            {left: "$$", right: "$$", display: true},
+            {left: "\\[", right: "\\]", display: true},
+            {left: "\\(", right: "\\)", display: false}
+          ],
+          throwOnError: false,
+          ignoredClasses: ["math-inline", "math-display", "katex"]
+        });
+      } catch (err) {}
+    }
+    window.__katexRendered = true;
+  })();
 </script>
 </body>
 </html>

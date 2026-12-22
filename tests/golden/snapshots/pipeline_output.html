@@ -4,6 +4,7 @@
   <meta charset="utf-8" />
   <link rel="stylesheet" href="file:///<ASSETS>/katex/katex.min.css" />
   <script src="file:///<ASSETS>/katex/katex.min.js"></script>
+  <script src="file:///<ASSETS>/katex/auto-render.min.js"></script>
   <style>
     @font-face {
       font-family: "Noto Naskh Arabic";
@@ -51,6 +52,10 @@
       unicode-bidi: isolate;
       font-family: "Noto Sans", sans-serif;
     }
+    bdi, a {
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
     .math-display {
       display: block;
       margin: 0.8rem 0;
@@ -73,15 +78,27 @@
       direction: ltr;
       unicode-bidi: isolate;
       font-size: 10.5pt;
+      table-layout: auto;
+      word-wrap: break-word;
     }
     th, td {
       border: 1px solid #ccc;
       padding: 0.35rem 0.5rem;
     }
+    th {
+      background: #f5f7fa;
+      font-weight: 700;
+    }
+    th[colspan], td[colspan] {
+      text-align: center;
+    }
     section.references {
       direction: ltr;
       text-align: left;
       font-family: "Noto Sans", sans-serif;
+    }
+    section.references p {
+      margin: 0.35rem 0;
     }
     @page {
       size: A4;
@@ -92,27 +109,27 @@
 <h1>[<bdi dir="ltr">ar</bdi>] <bdi dir="ltr">Attention Is All You Need</bdi></h1>
 <p>[<bdi dir="ltr">ar</bdi>] <bdi dir="ltr">Ashish Vaswani Google Brain</bdi> <bdi dir="ltr">avaswani@google.com</bdi></p>
 <h2>[<bdi dir="ltr">ar</bdi>] <bdi dir="ltr">Abstract</bdi></h2>
-<p>[<bdi dir="ltr">ar</bdi>] <bdi dir="ltr">The dominant sequence transduction models are based on complex recurrent networks. Our model achieves</bdi> <bdi dir="ltr">28.4</bdi> <bdi dir="ltr">BLEU</bdi> <bdi dir="ltr">on the</bdi> <bdi dir="ltr">WWMT 2014</bdi> <bdi dir="ltr">English-to-German task and</bdi> <bdi dir="ltr">41.8</bdi> <bdi dir="ltr">on English-to-French after</bdi> <bdi dir="ltr">3.5</bdi> <bdi dir="ltr">days</bdi>, <bdi dir="ltr">with dropout</bdi> <span class="math-inline" dir="ltr">1.0 · 10^-2</span>.</p>
+<p>[<bdi dir="ltr">ar</bdi>] <bdi dir="ltr">The dominant sequence transduction models are based on complex recurrent networks. Our model achieves</bdi> <bdi dir="ltr">28.4</bdi> <bdi dir="ltr">BLEU</bdi> <bdi dir="ltr">on the</bdi> <bdi dir="ltr">WMT 2014</bdi> <bdi dir="ltr">English-to-German task and</bdi> <bdi dir="ltr">41.8</bdi> <bdi dir="ltr">on English-to-French after</bdi> <bdi dir="ltr">3.5</bdi> <bdi dir="ltr">days</bdi>, <bdi dir="ltr">with dropout</bdi> <span class="math-inline" dir="ltr">1.0 · 10^-2</span>.</p>
 <h2>[<bdi dir="ltr">ar</bdi>] 1 <bdi dir="ltr">Introduction</bdi></h2>
 <p>[<bdi dir="ltr">ar</bdi>] <bdi dir="ltr">Recurrent neural networks</bdi>, <bdi dir="ltr">long short-term memory</bdi> [13] <bdi dir="ltr">and gated recurrent</bdi> [7] <bdi dir="ltr">neural networks in particular</bdi>, <bdi dir="ltr">have been firmly established as state of the art approaches in sequence modeling and transduction problems such as language modeling and machine translation</bdi> [35, 2, 5]. <bdi dir="ltr">We train a</bdi> <bdi dir="ltr">GRU</bdi> <bdi dir="ltr">encoder with</bdi> <bdi dir="ltr">InfoNCE</bdi> <bdi dir="ltr">Loss.</bdi></p>
 <div class="prereq-callout"><strong><bdi dir="ltr">InfoNCE</bdi> <bdi dir="ltr">Loss</bdi></strong><div>هذا المصطلح ضروري لفهم هذا الموضع من الورقة: <bdi dir="ltr">Training objective.</bdi> (<bdi dir="ltr">InfoNCE</bdi> <bdi dir="ltr">Loss</bdi>)</div></div>
 
 <p>[<bdi dir="ltr">ar</bdi>] <bdi dir="ltr">Recurrent models typically factor computation along the symbol positions of the input and output sequences. Aligning the positions to steps in computation time</bdi>, <bdi dir="ltr">they generate a sequence of hidden states ht</bdi>, <bdi dir="ltr">as a function of the previous hidden state</bdi> <bdi dir="ltr">ht-1</bdi> <bdi dir="ltr">and the input for position t. This inherently sequential nature precludes parallelization.</bdi></p>
-<p>[<bdi dir="ltr">ar</bdi>] <bdi dir="ltr">Attention mechanisms have become an integral part of compelling sequence modeling and transduction models in various tasks</bdi>, <bdi dir="ltr">allowing modeling of dependencies without regard to their distance in the input or output sequences</bdi> [2, 19]. <bdi dir="ltr">The Transformer reaches</bdi> <bdi dir="ltr">28.4</bdi> <bdi dir="ltr">BLEU</bdi> <bdi dir="ltr">on</bdi> <bdi dir="ltr">WWMT 2014</bdi> <bdi dir="ltr">after</bdi> <bdi dir="ltr">3.5</bdi> <bdi dir="ltr">days on eight</bdi> <bdi dir="ltr">GPUs</bdi> <bdi dir="ltr">using</bdi> <bdi dir="ltr">tensor2tensor</bdi>, <bdi dir="ltr">compared with</bdi> <bdi dir="ltr">ConvS2S.</bdi></p>
+<p>[<bdi dir="ltr">ar</bdi>] <bdi dir="ltr">Attention mechanisms have become an integral part of compelling sequence modeling and transduction models in various tasks</bdi>, <bdi dir="ltr">allowing modeling of dependencies without regard to their distance in the input or output sequences</bdi> [2, 19]. <bdi dir="ltr">The Transformer reaches</bdi> <bdi dir="ltr">28.4</bdi> <bdi dir="ltr">BLEU</bdi> <bdi dir="ltr">on</bdi> <bdi dir="ltr">WMT 2014</bdi> <bdi dir="ltr">after</bdi> <bdi dir="ltr">3.5</bdi> <bdi dir="ltr">days on eight</bdi> <bdi dir="ltr">GPUs</bdi> <bdi dir="ltr">using</bdi> <bdi dir="ltr">tensor2tensor</bdi>, <bdi dir="ltr">compared with</bdi> <bdi dir="ltr">ConvS2S.</bdi></p>
 <p>[<bdi dir="ltr">ar</bdi>] <bdi dir="ltr">In this work we propose the Transformer</bdi>, <bdi dir="ltr">a model architecture eschewing recurrence and instead relying entirely on an attention mechanism to draw global dependencies between input and output. Scaled Dot-Product Attention divides by</bdi> <span class="math-inline" dir="ltr">√d_k</span> <bdi dir="ltr">before the softmax</bdi>, <bdi dir="ltr">and masked logits are set to</bdi> <span class="math-inline" dir="ltr">−∞</span>. <bdi dir="ltr">See</bdi> <bdi dir="ltr">https://github.com/tensorflow/tensor2tensor</bdi> <bdi dir="ltr">or mail</bdi> <bdi dir="ltr">avaswani@google.com</bdi> <bdi dir="ltr">for details. CJK_TRIGGER</bdi></p>
 <div class="prereq-callout"><strong><bdi dir="ltr">Scaled Dot-Product Attention</bdi></strong><div>شرح <bdi dir="ltr">Scaled Dot-Product Attention</bdi> المبسط.</div></div>
 
 <figure class="paper-figure"><img src="file:///<WORK_DIR>/figure_012.png" alt="{{FIG_001}}"><figcaption>ترجمة الشرح: <bdi dir="ltr">Figure 1</bdi>: <bdi dir="ltr">The Transformer</bdi> - <bdi dir="ltr">model architecture.</bdi></figcaption></figure>
 
-<p>[<bdi dir="ltr">ar</bdi>] <bdi dir="ltr">As shown in Figure 1</bdi>, <bdi dir="ltr">the encoder maps inputs.</bdi></p>
+<p>[<bdi dir="ltr">ar</bdi>] <bdi dir="ltr">As shown in</bdi> <bdi dir="ltr">Figure 1</bdi>, <bdi dir="ltr">the encoder maps inputs.</bdi></p>
 <p>[<bdi dir="ltr">ar</bdi>] <bdi dir="ltr">STRICT</bdi> <bdi dir="ltr">ARABIC</bdi>-<bdi dir="ltr">ONLY</bdi> <bdi dir="ltr">REMINDER</bdi>: <bdi dir="ltr">Output</bdi> <bdi dir="ltr">ONLY</bdi> <bdi dir="ltr">Arabic text and original English technical terms.</bdi> <bdi dir="ltr">NEVER</bdi> <bdi dir="ltr">output Chinese or</bdi> <bdi dir="ltr">CJK</bdi> <bdi dir="ltr">characters under any circumstances.</bdi></p>
-<p><bdi dir="ltr">See Table 1 inline.</bdi></p>
+<p><bdi dir="ltr">See</bdi> <bdi dir="ltr">Table 1</bdi> <bdi dir="ltr">inline.</bdi></p>
 <h2>[<bdi dir="ltr">ar</bdi>] 2 <bdi dir="ltr">Model</bdi></h2>
 <h3>[<bdi dir="ltr">ar</bdi>] <bdi dir="ltr">2.1</bdi> <bdi dir="ltr">Attention</bdi></h3>
 <p>[<bdi dir="ltr">ar</bdi>] <bdi dir="ltr">We compute the attention function on a set of queries.</bdi></p>
 <figure class="paper-math"><img src="file:///<WORK_DIR>/math_001.png" alt="{{MATH_004}}"></figure>
 
-<p>[<bdi dir="ltr">ar</bdi>] <bdi dir="ltr">where k</bdi> &amp;<bdi dir="ltr">lt</bdi>; <bdi dir="ltr">n and the</bdi> <bdi dir="ltr">CJK</bdi> <bdi dir="ltr">caption appears.</bdi></p>
+<p>[<bdi dir="ltr">ar</bdi>] <bdi dir="ltr">where k</bdi> &lt; <bdi dir="ltr">n and the</bdi> <bdi dir="ltr">CJK</bdi> <bdi dir="ltr">caption appears.</bdi></p>
 <figure class="paper-figure paper-table"><img src="file:///<WORK_DIR>/table_022.png" alt="{{TABLE_001}}"><figcaption>ترجمة الشرح: <bdi dir="ltr">Table 1</bdi>: <bdi dir="ltr">Maximum path lengths</bdi> &amp; <bdi dir="ltr">complexity.</bdi></figcaption></figure>
 
 <figure class="paper-figure paper-table"><table><tbody><tr><td><bdi dir="ltr">28.4</bdi></td><td><bdi dir="ltr">41.8</bdi></td></tr></tbody></table><figcaption>ترجمة الشرح: <bdi dir="ltr">Table 2</bdi>: <bdi dir="ltr">BLEU</bdi> <bdi dir="ltr">scores</bdi> (<bdi dir="ltr">CJK</bdi> <bdi dir="ltr">test</bdi>).</figcaption></figure>
@@ -124,15 +141,32 @@
 
 <figure class="paper-figure"><img src="file:///<WORK_DIR>/figure_029.png" alt="{{FIG_003}}"><figcaption>ترجمة الشرح: <bdi dir="ltr">Figure 3</bdi>: <bdi dir="ltr">An example of the attention mechanism.</bdi></figcaption></figure>
 <script>
-  document.querySelectorAll(".math-inline, .math-display").forEach(function (node) {
-    if (!window.katex) return;
-    try {
-      katex.render(node.textContent.replace(/&lt;/g, "<").replace(/&gt;/g, ">"), node, {
-        throwOnError: false,
-        displayMode: node.classList.contains("math-display")
+  (function () {
+    if (window.katex) {
+      document.querySelectorAll(".math-inline, .math-display").forEach(function (node) {
+        try {
+          katex.render(node.textContent, node, {
+            throwOnError: false,
+            displayMode: node.classList.contains("math-display")
+          });
+        } catch (err) {}
       });
-    } catch (err) {}
-  });
+    }
+    if (window.renderMathInElement) {
+      try {
+        window.renderMathInElement(document.body, {
+          delimiters: [
+            {left: "$$", right: "$$", display: true},
+            {left: "\\[", right: "\\]", display: true},
+            {left: "\\(", right: "\\)", display: false}
+          ],
+          throwOnError: false,
+          ignoredClasses: ["math-inline", "math-display", "katex"]
+        });
+      } catch (err) {}
+    }
+    window.__katexRendered = true;
+  })();
 </script>
 </body>
 </html>

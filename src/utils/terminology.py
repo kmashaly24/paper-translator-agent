@@ -40,7 +40,8 @@ def preserve_technical_terms(source: str, translated: str) -> str:
 
     for broken, restored in CORRUPTION_MAP.items():
         if restored.lower() in source_text.lower() or restored in {"GPUs", "WMT 2014"}:
-            text = text.replace(broken, restored)
+            pattern = re.compile(rf"(?<![A-Za-z0-9]){re.escape(broken)}(?![A-Za-z0-9])")
+            text = pattern.sub(restored, text)
 
     if re.search(r"WMT\s*2014", source_text, re.IGNORECASE):
         text = re.sub(r"\b2014\s*MT\b", "WMT 2014", text)

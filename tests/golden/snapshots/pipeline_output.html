@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" />
+  <script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+  <style>
+    @font-face {
+      font-family: "Noto Naskh Arabic";
+      src: url("file:///<ASSETS>/fonts/NotoNaskhArabic-Regular.ttf");
+      font-weight: 400;
+    }
+    @font-face {
+      font-family: "Noto Naskh Arabic";
+      src: url("file:///<ASSETS>/fonts/NotoNaskhArabic-Bold.ttf");
+      font-weight: 700;
+    }
+    @font-face {
+      font-family: "Noto Sans";
+      src: url("file:///<ASSETS>/fonts/NotoSans-Regular.ttf");
+      font-weight: 400;
+    }
+    @font-face {
+      font-family: "Noto Sans";
+      src: url("file:///<ASSETS>/fonts/NotoSans-Bold.ttf");
+      font-weight: 700;
+    }
+    html, body {
+      direction: rtl;
+      font-family: "Noto Naskh Arabic", "Noto Sans", sans-serif;
+      font-size: 12.5pt;
+      line-height: 1.9;
+      color: #1b1b1b;
+    }
+    h1, h2, h3 {
+      font-family: "Noto Naskh Arabic", "Noto Sans", sans-serif;
+      line-height: 1.4;
+    }
+    img {
+      max-width: 100%;
+      height: auto;
+      display: block;
+      margin: 1rem auto;
+    }
+    figure.paper-figure {
+      break-inside: avoid;
+      margin: 1rem 0;
+    }
+    bdi, .ltr, .math-inline, .math-display, code, pre {
+      direction: ltr;
+      unicode-bidi: isolate;
+      font-family: "Noto Sans", sans-serif;
+    }
+    .math-display {
+      display: block;
+      margin: 0.8rem 0;
+      text-align: center;
+    }
+    .prereq-callout {
+      border-right: 4px solid #1f7a4d;
+      margin: 1rem 0;
+      padding: 0.6rem 0.9rem;
+      background: #f3faf6;
+      break-inside: avoid;
+    }
+    .prereq-callout strong {
+      display: block;
+      margin-bottom: 0.3rem;
+    }
+    table {
+      border-collapse: collapse;
+      width: 100%;
+      direction: ltr;
+      unicode-bidi: isolate;
+      font-size: 10.5pt;
+    }
+    th, td {
+      border: 1px solid #ccc;
+      padding: 0.35rem 0.5rem;
+    }
+    section.references {
+      direction: ltr;
+      text-align: left;
+      font-family: "Noto Sans", sans-serif;
+    }
+    @page {
+      size: A4;
+    }
+  </style>
+</head>
+<body>
+<h1>[<bdi dir="ltr">ar</bdi>] <bdi dir="ltr">Attention Is All You Need</bdi></h1>
+<p>[<bdi dir="ltr">ar</bdi>] <bdi dir="ltr">Ashish Vaswani Google Brain</bdi> <bdi dir="ltr">avaswani@google.com</bdi></p>
+<h2>[<bdi dir="ltr">ar</bdi>] <bdi dir="ltr">Abstract</bdi></h2>
+<p>[<bdi dir="ltr">ar</bdi>] <bdi dir="ltr">The dominant sequence transduction models are based on complex recurrent networks. Our model achieves</bdi> <bdi dir="ltr">28.4</bdi> <bdi dir="ltr">BLEU on the WWMT 2014 English-to-German task and</bdi> <bdi dir="ltr">41.8</bdi> <bdi dir="ltr">on English-to-French after</bdi> <bdi dir="ltr">3.5</bdi> <bdi dir="ltr">days</bdi>, <bdi dir="ltr">with dropout</bdi> <span class="math-inline" dir="ltr">1.0 · 10^-2</span>.</p>
+<h2>[<bdi dir="ltr">ar</bdi>] 1 <bdi dir="ltr">Introduction</bdi></h2>
+<p>[<bdi dir="ltr">ar</bdi>] <bdi dir="ltr">Recurrent neural networks</bdi>, <bdi dir="ltr">long short-term memory</bdi> [13] <bdi dir="ltr">and gated recurrent</bdi> [7] <bdi dir="ltr">neural networks in particular</bdi>, <bdi dir="ltr">have been firmly established as state of the art approaches in sequence modeling and transduction problems such as language modeling and machine translation</bdi> [35, 2, 5]. <bdi dir="ltr">We train a GRU encoder with InfoNCE Loss.</bdi></p>
+<div class="prereq-callout"><strong><bdi dir="ltr">InfoNCE Loss</bdi></strong><div>هذا المصطلح ضروري لفهم هذا الموضع من الورقة: <bdi dir="ltr">Training objective.</bdi> (<bdi dir="ltr">InfoNCE Loss</bdi>)</div></div>
+
+<p>[<bdi dir="ltr">ar</bdi>] <bdi dir="ltr">Recurrent models typically factor computation along the symbol positions of the input and output sequences. Aligning the positions to steps in computation time</bdi>, <bdi dir="ltr">they generate a sequence of hidden states ht</bdi>, <bdi dir="ltr">as a function of the previous hidden state</bdi> <bdi dir="ltr">ht-1</bdi> <bdi dir="ltr">and the input for position t. This inherently sequential nature precludes parallelization.</bdi></p>
+<p>[<bdi dir="ltr">ar</bdi>] <bdi dir="ltr">Attention mechanisms have become an integral part of compelling sequence modeling and transduction models in various tasks</bdi>, <bdi dir="ltr">allowing modeling of dependencies without regard to their distance in the input or output sequences</bdi> [2, 19]. <bdi dir="ltr">The Transformer reaches</bdi> <bdi dir="ltr">28.4</bdi> <bdi dir="ltr">BLEU on WWMT 2014 after</bdi> <bdi dir="ltr">3.5</bdi> <bdi dir="ltr">days on eight</bdi> <bdi dir="ltr">GPUs</bdi> <bdi dir="ltr">using</bdi> <bdi dir="ltr">tensor2tensor</bdi>, <bdi dir="ltr">compared with</bdi> <bdi dir="ltr">ConvS2S</bdi>.</p>
+<p>[<bdi dir="ltr">ar</bdi>] <bdi dir="ltr">In this work we propose the Transformer</bdi>, <bdi dir="ltr">a model architecture eschewing recurrence and instead relying entirely on an attention mechanism to draw global dependencies between input and output. Scaled Dot-Product Attention divides by</bdi> <span class="math-inline" dir="ltr">√d_k</span> <bdi dir="ltr">before the softmax</bdi>, <bdi dir="ltr">and masked logits are set to</bdi> <span class="math-inline" dir="ltr">−∞</span>. <bdi dir="ltr">See</bdi> <bdi dir="ltr">https://github.com/tensorflow/tensor2tensor</bdi> <bdi dir="ltr">or mail</bdi> <bdi dir="ltr">avaswani@google.com</bdi> <bdi dir="ltr">for details. CJK_TRIGGER</bdi></p>
+<div class="prereq-callout"><strong><bdi dir="ltr">Scaled Dot-Product Attention</bdi></strong><div>شرح <bdi dir="ltr">Scaled Dot-Product Attention</bdi> المبسط.</div></div>
+
+<figure class="paper-figure"><img src="file:///<WORK_DIR>/figure_012.png" alt="{{FIG_001}}" /><figcaption>ترجمة الشرح: <bdi dir="ltr">Figure 1</bdi>: <bdi dir="ltr">The Transformer</bdi> - <bdi dir="ltr">model architecture.</bdi></figcaption></figure>
+
+<p>[<bdi dir="ltr">ar</bdi>] <bdi dir="ltr">As shown in Figure 1</bdi>, <bdi dir="ltr">the encoder maps inputs.</bdi></p>
+<p>[<bdi dir="ltr">ar</bdi>] <bdi dir="ltr">STRICT ARABIC-ONLY REMINDER</bdi>: <bdi dir="ltr">Output ONLY Arabic text and original English technical terms. NEVER output Chinese or CJK characters under any circumstances.</bdi></p>
+<p><bdi dir="ltr">See Table 1 inline.</bdi></p>
+<h2>[<bdi dir="ltr">ar</bdi>] 2 <bdi dir="ltr">Model</bdi></h2>
+<h3>[<bdi dir="ltr">ar</bdi>] <bdi dir="ltr">2.1</bdi> <bdi dir="ltr">Attention</bdi></h3>
+<p>[<bdi dir="ltr">ar</bdi>] <bdi dir="ltr">We compute the attention function on a set of queries.</bdi></p>
+<figure class="paper-math"><img src="file:///<WORK_DIR>/math_001.png" alt="{{MATH_004}}" /></figure>
+
+<p>[<bdi dir="ltr">ar</bdi>] <bdi dir="ltr">where k</bdi> &<bdi dir="ltr">lt</bdi>; <bdi dir="ltr">n and the CJK caption appears.</bdi></p>
+<figure class="paper-figure paper-table"><img src="file:///<WORK_DIR>/table_022.png" alt="{{TABLE_001}}" /><figcaption>ترجمة الشرح: <bdi dir="ltr">Table 1</bdi>: <bdi dir="ltr">Maximum path lengths</bdi> & <bdi dir="ltr">complexity.</bdi></figcaption></figure>
+
+<figure class="paper-figure paper-table"><table><tr><td><bdi dir="ltr">28.4</bdi></td><td><bdi dir="ltr">41.8</bdi></td></tr></table><figcaption>ترجمة الشرح: <bdi dir="ltr">Table 2</bdi>: <bdi dir="ltr">BLEU scores</bdi> (<bdi dir="ltr">CJK test</bdi>).</figcaption></figure>
+<section class="references" dir="ltr" lang="en"><h2>المراجع (References)</h2>
+<p>[1] Jimmy Lei Ba, Jamie Ryan Kiros. Layer normalization. arXiv:1607.06450, 2016.</p>
+<p>[2] Dzmitry Bahdanau et al. Neural machine translation.</p></section>
+<h2>[<bdi dir="ltr">ar</bdi>] <bdi dir="ltr">Attention Visualizations</bdi></h2>
+<figure class="paper-figure"><img src="file:///<WORK_DIR>/figure_028.png" alt="{{FIG_002}}" /><figcaption>ترجمة الشرح: <bdi dir="ltr">Figure 3</bdi>: <bdi dir="ltr">An example of the attention mechanism.</bdi></figcaption></figure>
+
+<figure class="paper-figure"><img src="file:///<WORK_DIR>/figure_029.png" alt="{{FIG_003}}" /><figcaption>ترجمة الشرح: <bdi dir="ltr">Figure 3</bdi>: <bdi dir="ltr">An example of the attention mechanism.</bdi></figcaption></figure>
+<script>
+  document.querySelectorAll(".math-inline, .math-display").forEach(function (node) {
+    if (!window.katex) return;
+    try {
+      katex.render(node.textContent.replace(/&lt;/g, "<").replace(/&gt;/g, ">"), node, {
+        throwOnError: false,
+        displayMode: node.classList.contains("math-display")
+      });
+    } catch (err) {}
+  });
+</script>
+</body>
+</html>

@@ -1,0 +1,215 @@
+{
+  "figure_manifest": [
+    {
+      "bbox": [],
+      "caption": "Figure 1: The Transformer - model architecture.",
+      "image_id": "fig_001",
+      "key": "jobs/goldenjob/images/figure_012.png",
+      "kind": "figure",
+      "page": 3,
+      "placeholder": "{{FIG_001}}",
+      "token": "{{FIG_001}}"
+    },
+    {
+      "bbox": [],
+      "caption": "Figure 3: An example of the attention mechanism.",
+      "image_id": "fig_002",
+      "key": "jobs/goldenjob/images/figure_028.png",
+      "kind": "figure",
+      "page": 13,
+      "placeholder": "{{FIG_002}}",
+      "token": "{{FIG_002}}"
+    },
+    {
+      "bbox": [],
+      "caption": "Figure 3: An example of the attention mechanism.",
+      "image_id": "fig_003",
+      "key": "jobs/goldenjob/images/figure_029.png",
+      "kind": "figure",
+      "page": 13,
+      "placeholder": "{{FIG_003}}",
+      "token": "{{FIG_003}}"
+    }
+  ],
+  "markdown": "# Attention Is All You Need\n\nAshish Vaswani Google Brain avaswani@google.com\n\n## Abstract\n\nThe dominant sequence transduction models are based on complex recurrent networks. Our model achieves 28.4 BLEU on the WMT 2014 English-to-German task and 41.8 on English-to-French after 3.5 days, with dropout {{MATH_001}}.\n\n## 1 Introduction\n\nRecurrent neural networks, long short-term memory [13] and gated recurrent [7] neural networks in particular, have been firmly established as state of the art approaches in sequence modeling and transduction problems such as language modeling and machine translation [35, 2, 5]. We train a GRU encoder with InfoNCE Loss.\n\nRecurrent models typically factor computation along the symbol positions of the input and output sequences. Aligning the positions to steps in computation time, they generate a sequence of hidden states ht, as a function of the previous hidden state ht-1 and the input for position t. This inherently sequential nature precludes parallelization.\n\nAttention mechanisms have become an integral part of compelling sequence modeling and transduction models in various tasks, allowing modeling of dependencies without regard to their distance in the input or output sequences [2, 19]. The Transformer reaches 28.4 BLEU on WMT 2014 after 3.5 days on eight GPUs using tensor2tensor, compared with ConvS2S.\n\nIn this work we propose the Transformer, a model architecture eschewing recurrence and instead relying entirely on an attention mechanism to draw global dependencies between input and output. Scaled Dot-Product Attention divides by {{MATH_002}} before the softmax, and masked logits are set to {{MATH_003}}. See https://github.com/tensorflow/tensor2tensor or mail avaswani@google.com for details. CJK_TRIGGER\n\n{{FIG_001}}\n\nAs shown in Figure 1, the encoder maps inputs.\n\n## 2 Model\n\n### 2.1 Attention\n\nWe compute the attention function on a set of queries.\n\n{{MATH_004}}\n\nwhere k < n and the CJK caption appears.\n\n{{TABLE_001}}\n\n{{TABLE_002}}\n\n## References\n\n\n[1] Jimmy Lei Ba, Jamie Ryan Kiros. Layer normalization. arXiv:1607.06450, 2016.\n\n[2] Dzmitry Bahdanau et al. Neural machine translation.\n\n## Attention Visualizations\n\n{{FIG_002}}\n\n{{FIG_003}}\n",
+  "math_manifest": [
+    {
+      "display": false,
+      "latex": "1.0 · 10^-2",
+      "math_id": "math_001",
+      "page": 0,
+      "placeholder": "{{MATH_001}}"
+    },
+    {
+      "display": false,
+      "latex": "√d_k",
+      "math_id": "math_002",
+      "page": 2,
+      "placeholder": "{{MATH_002}}"
+    },
+    {
+      "display": false,
+      "latex": "−∞",
+      "math_id": "math_003",
+      "page": 2,
+      "placeholder": "{{MATH_003}}"
+    },
+    {
+      "display": true,
+      "image_name": "math_001.png",
+      "key": "jobs/goldenjob/images/math_001.png",
+      "latex": "\\mathrm{Attention}(Q,K,V)=\\mathrm{softmax}(\\frac{QK^T}{\\sqrt{d_k}})V",
+      "math_id": "math_004",
+      "page": 4,
+      "placeholder": "{{MATH_004}}"
+    }
+  ],
+  "media": [
+    {
+      "bbox": [],
+      "caption": "Figure 1: The Transformer - model architecture.",
+      "content_type": "image/png",
+      "image_id": "fig_001",
+      "key": "jobs/goldenjob/images/figure_012.png",
+      "kind": "figure",
+      "original_ref": "figure_012.png",
+      "page": 3,
+      "placeholder": "{{FIG_001}}"
+    },
+    {
+      "bbox": [],
+      "caption": "",
+      "content_type": "image/png",
+      "image_id": "math_004",
+      "key": "jobs/goldenjob/images/math_001.png",
+      "kind": "math",
+      "original_ref": "math_001.png",
+      "page": 4,
+      "placeholder": "{{MATH_004}}"
+    },
+    {
+      "bbox": [],
+      "caption": "Table 1: Maximum path lengths & complexity.",
+      "content_type": "image/png",
+      "image_id": "table_001",
+      "key": "jobs/goldenjob/images/table_022.png",
+      "kind": "table",
+      "original_ref": "table_022.png",
+      "page": 5,
+      "placeholder": "{{TABLE_001}}"
+    },
+    {
+      "bbox": [],
+      "caption": "",
+      "content_type": "image/png",
+      "image_id": "fig_002",
+      "key": "jobs/goldenjob/images/figure_028.png",
+      "kind": "figure",
+      "original_ref": "figure_028.png",
+      "page": 13,
+      "placeholder": "{{FIG_002}}"
+    },
+    {
+      "bbox": [],
+      "caption": "Figure 3: An example of the attention mechanism.",
+      "content_type": "image/png",
+      "image_id": "fig_003",
+      "key": "jobs/goldenjob/images/figure_029.png",
+      "kind": "figure",
+      "original_ref": "figure_029.png",
+      "page": 13,
+      "placeholder": "{{FIG_003}}"
+    }
+  ],
+  "sections": [
+    {
+      "markdown": "# Attention Is All You Need\n\nAshish Vaswani Google Brain avaswani@google.com",
+      "skip_translation": false,
+      "title": "Attention Is All You Need"
+    },
+    {
+      "markdown": "## Abstract\n\nThe dominant sequence transduction models are based on complex recurrent networks. Our model achieves 28.4 BLEU on the WMT 2014 English-to-German task and 41.8 on English-to-French after 3.5 days, with dropout {{MATH_001}}.",
+      "skip_translation": false,
+      "title": "Abstract"
+    },
+    {
+      "markdown": "## 1 Introduction\n\nRecurrent neural networks, long short-term memory [13] and gated recurrent [7] neural networks in particular, have been firmly established as state of the art approaches in sequence modeling and transduction problems such as language modeling and machine translation [35, 2, 5]. We train a GRU encoder with InfoNCE Loss.\n\nRecurrent models typically factor computation along the symbol positions of the input and output sequences. Aligning the positions to steps in computation time, they generate a sequence of hidden states ht, as a function of the previous hidden state ht-1 and the input for position t. This inherently sequential nature precludes parallelization.\n\nAttention mechanisms have become an integral part of compelling sequence modeling and transduction models in various tasks, allowing modeling of dependencies without regard to their distance in the input or output sequences [2, 19]. The Transformer reaches 28.4 BLEU on WMT 2014 after 3.5 days on eight GPUs using tensor2tensor, compared with ConvS2S.\n\nIn this work we propose the Transformer, a model architecture eschewing recurrence and instead relying entirely on an attention mechanism to draw global dependencies between input and output. Scaled Dot-Product Attention divides by {{MATH_002}} before the softmax, and masked logits are set to {{MATH_003}}. See https://github.com/tensorflow/tensor2tensor or mail avaswani@google.com for details. CJK_TRIGGER\n\n{{FIG_001}}\n\nAs shown in Figure 1, the encoder maps inputs.",
+      "skip_translation": false,
+      "title": "1 Introduction"
+    },
+    {
+      "markdown": "## 2 Model",
+      "skip_translation": false,
+      "title": "2 Model"
+    },
+    {
+      "markdown": "### 2.1 Attention\n\nWe compute the attention function on a set of queries.\n\n{{MATH_004}}\n\nwhere k < n and the CJK caption appears.\n\n{{TABLE_001}}\n\n{{TABLE_002}}",
+      "skip_translation": false,
+      "title": "2.1 Attention"
+    },
+    {
+      "markdown": "## References\n\n\n[1] Jimmy Lei Ba, Jamie Ryan Kiros. Layer normalization. arXiv:1607.06450, 2016.\n\n[2] Dzmitry Bahdanau et al. Neural machine translation.",
+      "skip_translation": true,
+      "title": "References"
+    },
+    {
+      "markdown": "## Attention Visualizations\n\n{{FIG_002}}\n\n{{FIG_003}}",
+      "skip_translation": false,
+      "title": "Attention Visualizations"
+    }
+  ],
+  "source_md_key": "jobs/goldenjob/source.md",
+  "storage": {
+    "jobs/goldenjob/images/figure_012.png": {
+      "content_type": "image/png",
+      "sha256": "290562a655aef6e0909de2998b2f1eaf22e658da60f106aff86715ab434c2a6b",
+      "size": 12
+    },
+    "jobs/goldenjob/images/figure_028.png": {
+      "content_type": "image/png",
+      "sha256": "41c6050ea2ee6791821aa72100bf90c53b9686d0c3ae0d85a28d35b5ca8fc4e4",
+      "size": 12
+    },
+    "jobs/goldenjob/images/figure_029.png": {
+      "content_type": "image/png",
+      "sha256": "824b7aee05043a72e1113df53d8f751e7ca963e831b8699fa701a39826b1e361",
+      "size": 12
+    },
+    "jobs/goldenjob/images/math_001.png": {
+      "content_type": "image/png",
+      "sha256": "4aba1ba5024f57d5908c50f037b7bfc39727fe92743edd070d2cfcb0e80c4000",
+      "size": 10
+    },
+    "jobs/goldenjob/images/table_022.png": {
+      "content_type": "image/png",
+      "sha256": "bd8aef71345b64800c2736c9fb1414e73301d07509b55ab258a6f08936805922",
+      "size": 11
+    },
+    "jobs/goldenjob/source.md": {
+      "content_type": "text/markdown; charset=utf-8",
+      "sha256": "9560b4085c6811152b0dadc30878aca9ae29de0e5bed6c18dd35f494055a5ba6",
+      "size": 2210
+    }
+  },
+  "table_manifest": [
+    {
+      "bbox": [],
+      "caption": "Table 1: Maximum path lengths & complexity.",
+      "html": "<table><tr><th>Layer</th><th>Complexity</th></tr><tr><td>Self-Attention</td><td>O(n^2 d)</td></tr></table>",
+      "image_name": "table_022.png",
+      "key": "jobs/goldenjob/images/table_022.png",
+      "page": 5,
+      "placeholder": "{{TABLE_001}}",
+      "table_id": "table_001"
+    },
+    {
+      "bbox": [],
+      "caption": "Table 2: BLEU scores (CJK test).",
+      "html": "<table><tr><td>28.4</td><td>41.8</td></tr></table>",
+      "image_name": "table_002.png",
+      "page": 8,
+      "placeholder": "{{TABLE_002}}",
+      "table_id": "table_002"
+    }
+  ]
+}

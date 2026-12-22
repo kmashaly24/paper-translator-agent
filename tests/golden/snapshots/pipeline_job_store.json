@@ -1,0 +1,425 @@
+{
+  "assets": [
+    {
+      "asset_kind": "figure",
+      "content_type": "image/png",
+      "job_id": "<JOB_ID>",
+      "object_key": "jobs/<JOB_ID>/images/figure_012.png",
+      "storage_bucket": "paper-translator"
+    },
+    {
+      "asset_kind": "figure",
+      "content_type": "image/png",
+      "job_id": "<JOB_ID>",
+      "object_key": "jobs/<JOB_ID>/images/figure_028.png",
+      "storage_bucket": "paper-translator"
+    },
+    {
+      "asset_kind": "figure",
+      "content_type": "image/png",
+      "job_id": "<JOB_ID>",
+      "object_key": "jobs/<JOB_ID>/images/figure_029.png",
+      "storage_bucket": "paper-translator"
+    },
+    {
+      "asset_kind": "math",
+      "content_type": "image/png",
+      "job_id": "<JOB_ID>",
+      "object_key": "jobs/<JOB_ID>/images/math_001.png",
+      "storage_bucket": "paper-translator"
+    },
+    {
+      "asset_kind": "table",
+      "content_type": "image/png",
+      "job_id": "<JOB_ID>",
+      "object_key": "jobs/<JOB_ID>/images/table_022.png",
+      "storage_bucket": "paper-translator"
+    },
+    {
+      "asset_kind": "output_pdf",
+      "content_type": "application/pdf",
+      "job_id": "<JOB_ID>",
+      "object_key": "jobs/<JOB_ID>/output.pdf",
+      "storage_bucket": "paper-translator"
+    },
+    {
+      "asset_kind": "source_md",
+      "content_type": "text/markdown; charset=utf-8",
+      "job_id": "<JOB_ID>",
+      "object_key": "jobs/<JOB_ID>/source.md",
+      "storage_bucket": "paper-translator"
+    },
+    {
+      "asset_kind": "source_pdf",
+      "content_type": "application/pdf",
+      "job_id": "<JOB_ID>",
+      "object_key": "jobs/<JOB_ID>/source.pdf",
+      "storage_bucket": "paper-translator"
+    },
+    {
+      "asset_kind": "translated_md",
+      "content_type": "text/markdown; charset=utf-8",
+      "job_id": "<JOB_ID>",
+      "object_key": "jobs/<JOB_ID>/translated.md",
+      "storage_bucket": "paper-translator"
+    }
+  ],
+  "final_job": {
+    "cache": {
+      "prerequisites": [
+        {
+          "category": "architecture",
+          "evidence_quote": "We train a GRU encoder",
+          "id": "gru",
+          "name": "GRU",
+          "why_needed": "Encoder is a GRU."
+        },
+        {
+          "category": "loss_or_metric",
+          "evidence_quote": "with InfoNCE Loss",
+          "id": "infonce",
+          "name": "InfoNCE Loss",
+          "why_needed": "Training objective."
+        },
+        {
+          "category": "notation",
+          "evidence_quote": "divides by √d_k",
+          "id": "dk",
+          "name": "d_k",
+          "why_needed": "Scaling factor."
+        },
+        {
+          "category": "algorithm",
+          "evidence_quote": "Scaled Dot-Product Attention divides",
+          "id": "sdpa",
+          "name": "Scaled Dot-Product Attention",
+          "why_needed": "Core op."
+        }
+      ],
+      "style_variants": [
+        {
+          "description": "Faithful scholarly translation that preserves technical terms and argument structure.",
+          "id": "academic_accurate",
+          "name": "Academic accurate",
+          "translated_paragraph": "[academic_accurate] ترجمة: In this work we propose the Transformer, a model architectur"
+        },
+        {
+          "description": "Clear teaching-oriented translation with short sentences and light scaffolding.",
+          "id": "simplified_educational",
+          "name": "Simplified educational",
+          "translated_paragraph": "[simplified_educational] ترجمة: In this work we propose the Transformer, a model architectur"
+        },
+        {
+          "description": "Modern Standard Arabic with controlled vocabulary and consistent technical wording.",
+          "id": "controlled_arabic",
+          "name": "Controlled Arabic",
+          "translated_paragraph": "[controlled_arabic] ترجمة: In this work we propose the Transformer, a model architectur"
+        },
+        {
+          "description": "Arabic translation that keeps key English terms in parentheses as glosses.",
+          "id": "bilingual_gloss",
+          "name": "Bilingual gloss-heavy",
+          "translated_paragraph": "[bilingual_gloss] ترجمة: In this work we propose the Transformer, a model architectur"
+        }
+      ]
+    },
+    "error": null,
+    "hitl": null,
+    "job_id": "<JOB_ID>",
+    "output_key": "jobs/<JOB_ID>/output.pdf",
+    "progress": 1.0,
+    "source_key": "jobs/<JOB_ID>/source.pdf",
+    "source_md_key": "jobs/<JOB_ID>/source.md",
+    "stage": "completed",
+    "status": "completed",
+    "storage_bucket": "paper-translator",
+    "translated_md_key": "jobs/<JOB_ID>/translated.md"
+  },
+  "glossary": {
+    "Transformer": "المحوّل",
+    "attention": "الانتباه"
+  },
+  "hitl_decisions": [
+    {
+      "decision_type": "prerequisites",
+      "job_id": "<JOB_ID>",
+      "payload": {
+        "custom_unknown_terms": [
+          "RMSNorm",
+          "  "
+        ],
+        "known_ids": [
+          "gru"
+        ],
+        "unknown_ids": [
+          "infonce"
+        ]
+      }
+    },
+    {
+      "decision_type": "style",
+      "job_id": "<JOB_ID>",
+      "payload": {
+        "style_id": "bilingual_gloss"
+      }
+    }
+  ],
+  "observed_states": [
+    [
+      "created",
+      "created",
+      0.0,
+      null
+    ],
+    [
+      "queued",
+      "queued",
+      0.05,
+      null
+    ],
+    [
+      "running",
+      "starting",
+      0.05,
+      null
+    ],
+    [
+      "running",
+      "parse_and_extract_media",
+      0.1,
+      null
+    ],
+    [
+      "running",
+      "parse_and_extract_media",
+      0.25,
+      null
+    ],
+    [
+      "running",
+      "extract_prerequisites",
+      0.35,
+      null
+    ],
+    [
+      "awaiting_prerequisites",
+      "awaiting_prerequisites",
+      0.4,
+      "prerequisites"
+    ],
+    [
+      "queued",
+      "prerequisites_reviewed",
+      0.4,
+      null
+    ],
+    [
+      "running",
+      "prerequisites_reviewed",
+      0.4,
+      null
+    ],
+    [
+      "awaiting_prerequisites",
+      "awaiting_prerequisites",
+      0.4,
+      "prerequisites"
+    ],
+    [
+      "running",
+      "awaiting_prerequisites",
+      0.5,
+      null
+    ],
+    [
+      "running",
+      "generate_style_variants",
+      0.55,
+      null
+    ],
+    [
+      "awaiting_style",
+      "awaiting_style",
+      0.6,
+      "style"
+    ],
+    [
+      "queued",
+      "style_selected",
+      0.6,
+      null
+    ],
+    [
+      "running",
+      "style_selected",
+      0.6,
+      null
+    ],
+    [
+      "awaiting_style",
+      "awaiting_style",
+      0.6,
+      "style"
+    ],
+    [
+      "running",
+      "awaiting_style",
+      0.65,
+      null
+    ],
+    [
+      "running",
+      "translate_and_enrich",
+      0.7,
+      null
+    ],
+    [
+      "running",
+      "translate_and_enrich",
+      0.9,
+      null
+    ],
+    [
+      "running",
+      "render_pdf_and_upload",
+      0.93,
+      null
+    ],
+    [
+      "completed",
+      "completed",
+      1.0,
+      null
+    ]
+  ],
+  "worker_tasks": [
+    {
+      "attempts": 1,
+      "error": null,
+      "idempotency_key": "<JOB_ID>:start",
+      "job_id": "<JOB_ID>",
+      "result": {
+        "error": null,
+        "hitl": {
+          "instructions": "Mark each prerequisite as known or unknown. You may add custom unknown terms.",
+          "items": [
+            {
+              "category": "architecture",
+              "evidence_quote": "We train a GRU encoder",
+              "id": "gru",
+              "name": "GRU",
+              "why_needed": "Encoder is a GRU."
+            },
+            {
+              "category": "loss_or_metric",
+              "evidence_quote": "with InfoNCE Loss",
+              "id": "infonce",
+              "name": "InfoNCE Loss",
+              "why_needed": "Training objective."
+            },
+            {
+              "category": "notation",
+              "evidence_quote": "divides by √d_k",
+              "id": "dk",
+              "name": "d_k",
+              "why_needed": "Scaling factor."
+            },
+            {
+              "category": "algorithm",
+              "evidence_quote": "Scaled Dot-Product Attention divides",
+              "id": "sdpa",
+              "name": "Scaled Dot-Product Attention",
+              "why_needed": "Core op."
+            }
+          ],
+          "job_id": "<JOB_ID>",
+          "type": "prerequisites"
+        },
+        "job_id": "<JOB_ID>",
+        "output_key": null,
+        "progress": 0.4,
+        "source_key": "jobs/<JOB_ID>/source.pdf",
+        "source_md_key": "jobs/<JOB_ID>/source.md",
+        "stage": "awaiting_prerequisites",
+        "status": "awaiting_prerequisites",
+        "storage_bucket": "paper-translator",
+        "translated_md_key": null
+      },
+      "status": "succeeded",
+      "task_name": "pipeline.run_start_job"
+    },
+    {
+      "attempts": 1,
+      "error": null,
+      "idempotency_key": "<JOB_ID>:resume_prerequisites",
+      "job_id": "<JOB_ID>",
+      "result": {
+        "error": null,
+        "hitl": {
+          "instructions": "Select the preferred translation style by style_id.",
+          "job_id": "<JOB_ID>",
+          "source_paragraph": "In this work we propose the Transformer, a model architecture eschewing recurrence and instead relying entirely on an attention mechanism to draw global dependencies between input and output. Scaled Dot-Product Attention divides by {{MATH_002}} before the softmax, and masked logits are set to {{MATH_003}}. See https://github.com/tensorflow/tensor2tensor or mail avaswani@google.com for details. CJK_TRIGGER",
+          "type": "style",
+          "variants": [
+            {
+              "description": "Faithful scholarly translation that preserves technical terms and argument structure.",
+              "id": "academic_accurate",
+              "name": "Academic accurate",
+              "translated_paragraph": "[academic_accurate] ترجمة: In this work we propose the Transformer, a model architectur"
+            },
+            {
+              "description": "Clear teaching-oriented translation with short sentences and light scaffolding.",
+              "id": "simplified_educational",
+              "name": "Simplified educational",
+              "translated_paragraph": "[simplified_educational] ترجمة: In this work we propose the Transformer, a model architectur"
+            },
+            {
+              "description": "Modern Standard Arabic with controlled vocabulary and consistent technical wording.",
+              "id": "controlled_arabic",
+              "name": "Controlled Arabic",
+              "translated_paragraph": "[controlled_arabic] ترجمة: In this work we propose the Transformer, a model architectur"
+            },
+            {
+              "description": "Arabic translation that keeps key English terms in parentheses as glosses.",
+              "id": "bilingual_gloss",
+              "name": "Bilingual gloss-heavy",
+              "translated_paragraph": "[bilingual_gloss] ترجمة: In this work we propose the Transformer, a model architectur"
+            }
+          ]
+        },
+        "job_id": "<JOB_ID>",
+        "output_key": null,
+        "progress": 0.6,
+        "source_key": "jobs/<JOB_ID>/source.pdf",
+        "source_md_key": "jobs/<JOB_ID>/source.md",
+        "stage": "awaiting_style",
+        "status": "awaiting_style",
+        "storage_bucket": "paper-translator",
+        "translated_md_key": null
+      },
+      "status": "succeeded",
+      "task_name": "pipeline.run_resume_prerequisites"
+    },
+    {
+      "attempts": 1,
+      "error": null,
+      "idempotency_key": "<JOB_ID>:resume_style",
+      "job_id": "<JOB_ID>",
+      "result": {
+        "error": null,
+        "hitl": null,
+        "job_id": "<JOB_ID>",
+        "output_key": "jobs/<JOB_ID>/output.pdf",
+        "progress": 1.0,
+        "source_key": "jobs/<JOB_ID>/source.pdf",
+        "source_md_key": "jobs/<JOB_ID>/source.md",
+        "stage": "completed",
+        "status": "completed",
+        "storage_bucket": "paper-translator",
+        "translated_md_key": "jobs/<JOB_ID>/translated.md"
+      },
+      "status": "succeeded",
+      "task_name": "pipeline.run_resume_style"
+    }
+  ]
+}

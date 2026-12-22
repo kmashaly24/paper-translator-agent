@@ -1,0 +1,12 @@
+[
+  {
+    "code": "unresolved_placeholders",
+    "fixed": false,
+    "message": "Unresolved placeholders remain: [('FIG', '001'), ('FIG', '002'), ('FIG', '003'), ('FIG', '004'), ('FIG', '005'), ('FIG', '006'), ('MATH', '001'), ('MATH', '002'), ('MATH', '003'), ('MATH', '004'), ('MATH', '005'), ('MATH', '006'), ('MATH', '007'), ('MATH', '008'), ('MATH', '009'), ('MATH', '010'), ('MATH', '011'), ('TABLE', '001'), ('TABLE', '002'), ('TABLE', '003'), ('TABLE', '004')]"
+  },
+  {
+    "code": "duplicate_caption",
+    "fixed": true,
+    "message": "Removed duplicated figure/table captions"
+  }
+]

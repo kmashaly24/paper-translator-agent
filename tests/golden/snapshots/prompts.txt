@@ -1,0 +1,136 @@
+===== prerequisite_extraction =====
+You extract atomic, paper-specific prerequisites from a research paper.
+
+Rules:
+- NEVER return umbrella topics such as Math, ML, Machine Learning, Deep Learning, NLP,
+  Statistics, AI, Linear Algebra, Calculus, Probability, Neural Networks, or Transformers.
+- Each item MUST be a specific algorithm, architecture, loss/metric, math object, notation,
+  or domain technique that a reader needs for THIS paper.
+- Every item MUST include: id, name, category, evidence_quote, why_needed.
+- category must be one of: algorithm, loss_or_metric, math_object, notation, architecture, domain_technique.
+- evidence_quote must be a short exact snippet from the paper.
+- why_needed must be one concrete sentence.
+- Return at most 7 items. Never exceed this maximum. Deduplicate.
+
+Good examples: FlashAttention-2, LoRA, DPO, GRU, Spectral Clustering, KL Divergence,
+InfoNCE Loss, FID Score, Perplexity, Jensen's Inequality, Hessian Matrix,
+Eigenvalue Decomposition, Reparameterization Trick, Softmax Temperature Scaling,
+L_CE, d_k, ||W||_F, E_q[log p(x|z)].
+
+Paper markdown:
+Paper body {with braces}
+===== prerequisite_extraction_default =====
+You extract atomic, paper-specific prerequisites from a research paper.
+
+Rules:
+- NEVER return umbrella topics such as Math, ML, Machine Learning, Deep Learning, NLP,
+  Statistics, AI, Linear Algebra, Calculus, Probability, Neural Networks, or Transformers.
+- Each item MUST be a specific algorithm, architecture, loss/metric, math object, notation,
+  or domain technique that a reader needs for THIS paper.
+- Every item MUST include: id, name, category, evidence_quote, why_needed.
+- category must be one of: algorithm, loss_or_metric, math_object, notation, architecture, domain_technique.
+- evidence_quote must be a short exact snippet from the paper.
+- why_needed must be one concrete sentence.
+- Return at most 12 items. Never exceed this maximum. Deduplicate.
+
+Good examples: FlashAttention-2, LoRA, DPO, GRU, Spectral Clustering, KL Divergence,
+InfoNCE Loss, FID Score, Perplexity, Jensen's Inequality, Hessian Matrix,
+Eigenvalue Decomposition, Reparameterization Trick, Softmax Temperature Scaling,
+L_CE, d_k, ||W||_F, E_q[log p(x|z)].
+
+Paper markdown:
+x
+===== style_variants =====
+Translate the representative paragraph into exactly four distinct styles.
+Target language: ar.
+Return JSON with source_paragraph and variants.
+Each variant needs id, name, description, translated_paragraph.
+Use these style ids exactly:
+- academic_accurate: Academic accurate — Faithful scholarly translation that preserves technical terms and argument structure.
+- simplified_educational: Simplified educational — Clear teaching-oriented translation with short sentences and light scaffolding.
+- controlled_arabic: Controlled Arabic — Modern Standard Arabic with controlled vocabulary and consistent technical wording.
+- bilingual_gloss: Bilingual gloss-heavy — Arabic translation that keeps key English terms in parentheses as glosses.
+
+Paragraph:
+We propose the Transformer, based solely on attention mechanisms.
+===== style_variant_single =====
+Translate the representative paragraph into ar.
+Output ONLY Arabic text and original English technical terms. NEVER output Chinese or CJK characters under any circumstances.
+Use only this style:
+id=bilingual_gloss
+name=Bilingual gloss-heavy
+description=Arabic translation that keeps key English terms in parentheses as glosses.
+
+Return JSON with id, name, description, translated_paragraph.
+The id must be exactly bilingual_gloss.
+
+Paragraph:
+We propose the Transformer, based solely on attention mechanisms.
+===== frozen_glossary =====
+Build a frozen bilingual glossary for this research paper.
+Map each key English technical term to exactly one canonical Arabic translation.
+Include headings, abstract terms, and the listed prerequisite terms.
+Do not invent unrelated terms.
+Return JSON with entries: list of objects with source and target.
+
+Prerequisite terms:
+GRU, InfoNCE Loss
+
+Paper excerpt:
+Abstract
+headings
+===== frozen_glossary_empty =====
+Build a frozen bilingual glossary for this research paper.
+Map each key English technical term to exactly one canonical Arabic translation.
+Include headings, abstract terms, and the listed prerequisite terms.
+Do not invent unrelated terms.
+Return JSON with entries: list of objects with source and target.
+
+Prerequisite terms:
+(none)
+
+Paper excerpt:
+excerpt
+===== explain_prerequisites =====
+Write a clean Arabic explanation for each unknown prerequisite.
+For every item return:
+- term: the original English term exactly
+- explanation_ar: 1-2 Arabic sentences, with the English term in parentheses
+
+Items:
+[{"id": "gru", "name": "GRU", "why_needed": "الترميز"}]
+===== translate_section =====
+Translate this research-paper section into ar.
+Keep the original heading structure. Do not invent extra subsections, figures, or placeholders.
+
+STRICT PRESERVATION RULES:
+- Output ONLY Arabic text and original English technical terms. NEVER output Chinese or CJK characters under any circumstances.
+- NEVER translate, modify, renumber, or invent these placeholders: {{MATH_001}}, {{TABLE_001}}, {{FIG_001}}.
+- Copy every placeholder exactly as it appears in the source section.
+- Keep textual references such as "Table 1" or "Figure 2" as text. Never replace them with {{TABLE_001}} or {{FIG_001}}.
+- NEVER translate or rewrite citations such as [1] or [2, 5].
+- NEVER rewrite numbers, scores, or units. Keep 28.4, 41.8, 3.5 exactly.
+- NEVER translate technical acronyms: GPU/GPUs, RNN, BLEU, TFLOPS, CPU, NLP tokens used as acronyms.
+- Do not emit [Image Placeholder: ...] or raw LaTeX. Math/tables/figures are already placeholders.
+- Do not inject prerequisite explanations. The pipeline adds those separately.
+- Return real newlines in translated_markdown, not the two-character sequence \n.
+
+Use this style consistently:
+id=bilingual_gloss
+name=Bilingual gloss-heavy
+description=Arabic translation that keeps key English terms in parentheses as glosses.
+example=مثال {x}
+
+Use this frozen glossary exactly (source term -> target term). Do not invent a different Arabic form for any listed term:
+{"Transformer": "المحوّل", "attention": "الانتباه"}
+
+Return JSON with:
+- translated_markdown
+- glossary_entries: list of objects with source and target
+
+Section:
+## 3 Model
+
+The Transformer uses {{MATH_001}} and {{TABLE_001}} with 28.4 BLEU [12].
+
+{{FIG_001}}

@@ -1,0 +1,115 @@
+{
+  "figure_manifest": [
+    {
+      "bbox": [],
+      "caption": "arch",
+      "image_id": "fig_001",
+      "kind": "figure",
+      "page": 0,
+      "placeholder": "{{FIG_001}}",
+      "token": "{{FIG_001}}"
+    },
+    {
+      "bbox": [],
+      "caption": "Figure 9: Extra picture.",
+      "image_id": "fig_002",
+      "kind": "figure",
+      "page": 9,
+      "placeholder": "{{FIG_002}}",
+      "token": "{{FIG_002}}"
+    }
+  ],
+  "markdown": "# Paper Title\n\nIntro text with inline figure {{FIG_001}}\n\n{{TABLE_001}}\n\nDisplay math {{MATH_001}} and {{MATH_002}}.\n\n## References\n\n\n[1] First reference.\n[2] Second reference.\n\n## Appendix A\n\nExtra material.\n\\n\\n{{FIG_002}}\\n\\n\\n{{TABLE_002}}\\n\\n",
+  "math_manifest": [
+    {
+      "display": true,
+      "image_name": "",
+      "latex": "E = mc^2",
+      "math_id": "math_001",
+      "page": 0,
+      "placeholder": "{{MATH_001}}"
+    },
+    {
+      "display": true,
+      "image_name": "",
+      "latex": "a^2 + b^2 = c^2",
+      "math_id": "math_002",
+      "page": 0,
+      "placeholder": "{{MATH_002}}"
+    }
+  ],
+  "media_files": [
+    {
+      "bbox": [],
+      "caption": "arch",
+      "image_id": "fig_001",
+      "image_name": "fig_001.png",
+      "kind": "figure",
+      "page": 0,
+      "path": "fig_001.png",
+      "placeholder": "{{FIG_001}}"
+    },
+    {
+      "bbox": [],
+      "caption": "Figure 9: Extra picture.",
+      "image_id": "fig_002",
+      "image_name": "fig_002.png",
+      "kind": "figure",
+      "page": 9,
+      "path": "fig_002.png",
+      "placeholder": "{{FIG_002}}"
+    },
+    {
+      "bbox": [],
+      "caption": "Table 7: Extra table.",
+      "image_id": "table_002",
+      "image_name": "table_002.png",
+      "kind": "table",
+      "page": 10,
+      "path": "table_002.png",
+      "placeholder": "{{TABLE_002}}"
+    }
+  ],
+  "sections": [
+    {
+      "markdown": "# Paper Title\n\nIntro text with inline figure {{FIG_001}}\n\n{{TABLE_001}}\n\nDisplay math {{MATH_001}} and {{MATH_002}}.",
+      "skip_translation": false,
+      "title": "Paper Title"
+    },
+    {
+      "markdown": "## References\n\n\n[1] First reference.\n[2] Second reference.",
+      "skip_translation": true,
+      "title": "References"
+    },
+    {
+      "markdown": "## Appendix A\n\nExtra material.\n\\n\\n{{FIG_002}}\\n\\n\\n{{TABLE_002}}\\n\\n",
+      "skip_translation": false,
+      "title": "Appendix A"
+    }
+  ],
+  "table_manifest": [
+    {
+      "bbox": [],
+      "caption": "",
+      "html": "<table><tr><td>28.4</td></tr></table>",
+      "image_name": "",
+      "page": 0,
+      "placeholder": "{{TABLE_001}}",
+      "table_id": "table_001"
+    },
+    {
+      "bbox": [],
+      "caption": "Table 7: Extra table.",
+      "html": "<table><tr><td>x</td></tr></table>",
+      "image_name": "table_002.png",
+      "page": 10,
+      "placeholder": "{{TABLE_002}}",
+      "table_id": "table_002"
+    }
+  ],
+  "written_files": {
+    "fig_001.png": "PNG-inline",
+    "fig_002.png": "PNG-picture",
+    "table_002.png": "PNG-extra-table"
+  }
+}

@@ -1,0 +1,47 @@
+{
+  "jobs/<JOB_ID>/images/figure_012.png": {
+    "content_type": "image/png",
+    "sha256": "290562a655aef6e0909de2998b2f1eaf22e658da60f106aff86715ab434c2a6b",
+    "size": 12
+  },
+  "jobs/<JOB_ID>/images/figure_028.png": {
+    "content_type": "image/png",
+    "sha256": "41c6050ea2ee6791821aa72100bf90c53b9686d0c3ae0d85a28d35b5ca8fc4e4",
+    "size": 12
+  },
+  "jobs/<JOB_ID>/images/figure_029.png": {
+    "content_type": "image/png",
+    "sha256": "824b7aee05043a72e1113df53d8f751e7ca963e831b8699fa701a39826b1e361",
+    "size": 12
+  },
+  "jobs/<JOB_ID>/images/math_001.png": {
+    "content_type": "image/png",
+    "sha256": "4aba1ba5024f57d5908c50f037b7bfc39727fe92743edd070d2cfcb0e80c4000",
+    "size": 10
+  },
+  "jobs/<JOB_ID>/images/table_022.png": {
+    "content_type": "image/png",
+    "sha256": "bd8aef71345b64800c2736c9fb1414e73301d07509b55ab258a6f08936805922",
+    "size": 11
+  },
+  "jobs/<JOB_ID>/output.pdf": {
+    "content_type": "application/pdf",
+    "sha256": null,
+    "size": null
+  },
+  "jobs/<JOB_ID>/source.md": {
+    "content_type": "text/markdown; charset=utf-8",
+    "sha256": null,
+    "size": null
+  },
+  "jobs/<JOB_ID>/source.pdf": {
+    "content_type": "application/pdf",
+    "sha256": null,
+    "size": null
+  },
+  "jobs/<JOB_ID>/translated.md": {
+    "content_type": "text/markdown; charset=utf-8",
+    "sha256": null,
+    "size": null
+  }
+}

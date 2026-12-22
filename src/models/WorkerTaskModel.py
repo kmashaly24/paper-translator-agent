@@ -8,8 +8,8 @@ from typing import Any
 from uuid import uuid4
 
 from helpers.config import Settings
-from models.JobModel import _utcnow
 from models.BaseDataModel import SupabaseRestClient, SupabaseRestError
+from models.JobModel import _utcnow
 
 
 def _parse_iso(ts: str | None) -> datetime | None:

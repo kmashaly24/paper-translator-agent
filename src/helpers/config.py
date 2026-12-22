@@ -51,6 +51,8 @@ class Settings(BaseSettings):
     app_name: str = "paper-translator-agent"
     temp_dir: str = Field(default="tmp")
     api_keys: str = ""
+    log_level: str = "INFO"
+    ready_cache_ttl_seconds: float = 5.0
 
     metrics_enabled: bool = True
     metrics_path: str = "/metrics"
@@ -67,6 +69,8 @@ class Settings(BaseSettings):
     langsmith_api_key: str = ""
     langsmith_project: str = "paper-translator-agent"
     langsmith_endpoint: str = "https://aws.api.smith.langchain.com"
+    langsmith_hide_inputs: bool = False
+    langsmith_hide_outputs: bool = False
 
     redis_url: str = "redis://127.0.0.1:6379/0"
     celery_broker_url: str = "redis://127.0.0.1:6379/0"

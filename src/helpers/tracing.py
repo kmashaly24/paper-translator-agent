@@ -21,6 +21,10 @@ def configure_tracing(settings: Settings) -> bool:
         os.environ["LANGCHAIN_API_KEY"] = settings.langsmith_api_key
     if settings.langsmith_endpoint:
         os.environ["LANGSMITH_ENDPOINT"] = settings.langsmith_endpoint
+    if settings.langsmith_hide_inputs:
+        os.environ["LANGSMITH_HIDE_INPUTS"] = "true"
+    if settings.langsmith_hide_outputs:
+        os.environ["LANGSMITH_HIDE_OUTPUTS"] = "true"
 
     if enabled:
         logger.info("LangSmith tracing enabled for project %s", settings.langsmith_project)

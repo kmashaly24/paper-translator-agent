@@ -1,6 +1,6 @@
+from controllers.ProcessController import TranslatorLLM
 from helpers.config import Settings
 from routes.schemes.prerequisites import PrerequisiteExtraction, PrerequisiteItem
-from controllers.ProcessController import TranslatorLLM
 
 
 class _StubProvider:

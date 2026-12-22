@@ -3,8 +3,8 @@ import asyncio
 from helpers.config import Settings
 from routes.schemes.prerequisites import PrerequisiteItem
 from stores.llm.providers.GeminiProvider import GeminiProvider
-from utils.parallel import assign_prerequisites_to_sections, gather_indexed
 from stores.storage.providers.S3StorageProvider import StorageClient
+from utils.parallel import assign_prerequisites_to_sections, gather_indexed
 
 
 def test_section_prereqs_assign_each_term_once_to_first_occurrence() -> None:

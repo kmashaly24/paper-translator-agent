@@ -1,8 +1,8 @@
+from controllers.ProcessController import GeminiTranslationChunk, GlossaryEntry
 from routes.schemes.hitl import PrerequisiteResumeRequest, StyleResumeRequest
 from routes.schemes.jobs import JobStateResponse, UploadUrlRequest
 from routes.schemes.prerequisites import PrerequisiteExtraction, PrerequisiteItem
 from routes.schemes.styles import StyleVariant, StyleVariantExtraction
-from controllers.ProcessController import GeminiTranslationChunk, GlossaryEntry
 
 
 def _assert_described(model) -> None:

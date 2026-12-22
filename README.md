@@ -147,3 +147,10 @@ jobs/{job_id}/output.pdf
 ```
 
 Those keys are stored on `jobs` and `job_assets` together with `storage_bucket`.
+
+## Security, Observability & Data Governance
+
+- **API Authentication & Rate Limiting:** Leave `API_KEYS` empty for open local development, or set a comma-separated list of keys to require `X-API-Key` / `Authorization: Bearer <key>` on `/jobs/*` (health, readiness, and metrics routes remain accessible to internal probes). nginx applies `limit_req` on `/jobs/` and blocks external `/metrics` scraping.
+- **Structured Logging:** API and Celery workers emit single-line JSON logs to stdout (`LOG_LEVEL=INFO`) automatically tagged with `job_id` for per-job correlation.
+- **LangSmith Data Governance:** When `LANGSMITH_TRACING=true` and `LANGSMITH_API_KEY` is configured, LangSmith receives paper excerpts, prompts, and LLM outputs. For sensitive or unpublished manuscripts, disable tracing (`LANGSMITH_TRACING=false`) or redact payloads with `LANGSMITH_HIDE_INPUTS=true` and `LANGSMITH_HIDE_OUTPUTS=true`.
+- **Checkpoint Retention:** Run `sql/checkpoint_cleanup.sql` periodically (e.g. via `pg_cron`) to prune LangGraph checkpoint tables for completed/failed jobs without affecting active HITL threads.

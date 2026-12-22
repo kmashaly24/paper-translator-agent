@@ -10,6 +10,7 @@ from pydantic import ValidationError
 from celery_app import celery_app
 from graph.builder import thread_config
 from graph.progress import PROGRESS_QUEUED
+from helpers.logging import bind_job_id
 from models.enums import JobStatusEnum
 from services.job_sync import sync_job
 from stores.storage.providers.S3StorageProvider import StorageError
@@ -62,43 +63,44 @@ def _sync_job_after_graph(runtime, job_id: str) -> dict[str, Any]:
 
 
 def _run_idempotent(task, *, job_id: str, task_name: str, idempotency_key: str, work):
-    store = get_task_store()
-    record, skip = store.claim(
-        job_id=job_id,
-        task_name=task_name,
-        idempotency_key=idempotency_key,
-        celery_task_id=getattr(task.request, "id", None),
-    )
-    if skip:
-        return {"skipped": True, "idempotency_key": idempotency_key, "task": record.to_dict()}
+    with bind_job_id(job_id):
+        store = get_task_store()
+        record, skip = store.claim(
+            job_id=job_id,
+            task_name=task_name,
+            idempotency_key=idempotency_key,
+            celery_task_id=getattr(task.request, "id", None),
+        )
+        if skip:
+            return {"skipped": True, "idempotency_key": idempotency_key, "task": record.to_dict()}
 
-    runtime = get_worker_runtime()
-    try:
-        result = work(runtime)
-        store.mark_succeeded(idempotency_key, result=result)
-        return result
-    except Exception as exc:  # noqa: BLE001
-        retries = int(getattr(task.request, "retries", 0) or 0)
-        max_retries = int(getattr(task, "max_retries", 0) or 0)
-        safe_error = _safe_error_message(task_name, exc)
-        logger.exception(
-            "Worker task %s failed for job %s (attempt %s/%s)",
-            task_name,
-            job_id,
-            retries + 1,
-            max_retries + 1,
-        )
-        store.mark_failed(idempotency_key, safe_error)
-        if _is_transient_error(exc) and retries < max_retries:
-            raise task.retry(exc=exc, countdown=min(2**retries, 30))
-        runtime.job_store.update(
-            job_id,
-            status=JobStatusEnum.FAILED,
-            stage=JobStatusEnum.FAILED,
-            error=safe_error,
-            hitl=None,
-        )
-        raise
+        runtime = get_worker_runtime()
+        try:
+            result = work(runtime)
+            store.mark_succeeded(idempotency_key, result=result)
+            return result
+        except Exception as exc:  # noqa: BLE001
+            retries = int(getattr(task.request, "retries", 0) or 0)
+            max_retries = int(getattr(task, "max_retries", 0) or 0)
+            safe_error = _safe_error_message(task_name, exc)
+            logger.exception(
+                "Worker task %s failed for job %s (attempt %s/%s)",
+                task_name,
+                job_id,
+                retries + 1,
+                max_retries + 1,
+            )
+            store.mark_failed(idempotency_key, safe_error)
+            if _is_transient_error(exc) and retries < max_retries:
+                raise task.retry(exc=exc, countdown=min(2**retries, 30)) from exc
+            runtime.job_store.update(
+                job_id,
+                status=JobStatusEnum.FAILED,
+                stage=JobStatusEnum.FAILED,
+                error=safe_error,
+                hitl=None,
+            )
+            raise
 
 
 @_pipeline_task("pipeline.run_start_job")

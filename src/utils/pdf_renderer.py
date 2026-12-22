@@ -3,7 +3,6 @@ from __future__ import annotations
 import html
 import re
 from pathlib import Path
-from typing import Any
 from urllib.parse import unquote, urlparse
 from urllib.request import url2pathname
 from uuid import uuid4
@@ -13,7 +12,7 @@ import nh3
 
 from helpers.async_utils import run_async
 from helpers.config import Settings
-from stores.storage.providers.S3StorageProvider import StorageClient
+from stores.storage.StorageInterface import StorageProtocol
 from utils.domain_overrides import PAPER_SPECIFIC_BIDI_PATTERNS
 from utils.enrichment import PREREQ_BLOCK_RE
 from utils.placeholders import (
@@ -99,7 +98,7 @@ def sanitize_rendered_html(html_text: str, *, work_dir: Path | None = None) -> s
 
 
 class PdfRenderer:
-    def __init__(self, settings: Settings, storage: StorageClient) -> None:
+    def __init__(self, settings: Settings, storage: StorageProtocol) -> None:
         self.settings = settings
         self.storage = storage
         self.assets_dir = Path(__file__).resolve().parents[1] / "assets"

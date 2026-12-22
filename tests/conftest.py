@@ -6,12 +6,11 @@ from fastapi.testclient import TestClient
 os.environ["LANGSMITH_TRACING"] = "false"
 os.environ["LANGCHAIN_TRACING_V2"] = "false"
 
+from celery_app import celery_app
 from helpers.config import Settings
 from helpers.runtime import build_runtime
 from main import create_app
-from celery_app import celery_app
 from models.JobModel import JobStore
-from models.WorkerTaskModel import MemoryWorkerTaskStore
 from tasks.runtime import set_worker_runtime
 from tests.fakes import FakeLLM, FakePdfParser, FakePdfRenderer, FakeStorage
 

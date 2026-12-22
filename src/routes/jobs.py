@@ -35,6 +35,7 @@ def _runtime(request: Request) -> Runtime:
 
 
 def _snapshot(runtime: Runtime, job_id: str):
+    assert runtime.graph is not None
     return runtime.graph.get_state(thread_config(job_id))
 
 
@@ -71,7 +72,7 @@ def _require_job(runtime: Runtime, job_id: str):
 def _enqueue_or_rollback(runtime: Runtime, job_before: Any, enqueue) -> None:
     try:
         enqueue()
-    except Exception:
+    except Exception as exc:
         if runtime.settings.celery_task_always_eager:
             raise
         logger.exception("Failed to enqueue task for job %s", job_before.job_id)
@@ -86,7 +87,7 @@ def _enqueue_or_rollback(runtime: Runtime, job_before: Any, enqueue) -> None:
             )
         except Exception:
             logger.exception("Failed to roll back job %s after enqueue error", job_before.job_id)
-        raise HTTPException(status_code=503, detail="Task queue unavailable")
+        raise HTTPException(status_code=503, detail="Task queue unavailable") from exc
 
 
 def _state_after_enqueue(runtime: Runtime, job_id: str) -> JobStateResponse:
@@ -136,12 +137,12 @@ def create_upload_url(payload: UploadUrlRequest, request: Request) -> UploadUrlR
             method="put_object",
             content_type=payload.content_type,
         )
-    except StorageError:
+    except StorageError as exc:
         logger.exception("Failed to generate presigned upload URL for job %s", job_id)
         runtime.job_store.update(
             job_id, status=JobStatusEnum.FAILED, error="Storage service unavailable"
         )
-        raise HTTPException(status_code=502, detail="Storage service unavailable")
+        raise HTTPException(status_code=502, detail="Storage service unavailable") from exc
 
     return UploadUrlResponse(
         job_id=job_id,
@@ -170,9 +171,9 @@ def start_job(job_id: str, request: Request, payload: StartJobRequest | None = N
         else:
             size = None
             exists = runtime.storage.exists(source_key)
-    except StorageError:
+    except StorageError as exc:
         logger.exception("Failed to inspect source PDF for job %s", job_id)
-        raise HTTPException(status_code=502, detail="Storage service unavailable")
+        raise HTTPException(status_code=502, detail="Storage service unavailable") from exc
     if not exists:
         raise HTTPException(status_code=400, detail="Source PDF was not found in storage")
     if size is not None and size > runtime.settings.storage_max_upload_bytes:
@@ -282,9 +283,9 @@ def download_result(job_id: str, request: Request) -> DownloadResponse:
         raise HTTPException(status_code=409, detail=ResponseEnum.JOB_NOT_READY)
     try:
         url = runtime.storage.generate_presigned_url(state.output_key, method="get_object")
-    except StorageError:
+    except StorageError as exc:
         logger.exception("Failed to generate presigned download URL for job %s", job_id)
-        raise HTTPException(status_code=502, detail="Storage service unavailable")
+        raise HTTPException(status_code=502, detail="Storage service unavailable") from exc
     return DownloadResponse(
         job_id=job.job_id,
         download_url=url,

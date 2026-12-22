@@ -49,6 +49,7 @@ def sync_job(
       guards terminal ``completed``/``failed`` states, and skips no-op writes.
     - ``mode="worker"`` mirrors post-invoke graph state directly after a worker step.
     """
+    assert runtime.graph is not None
     snapshot = runtime.graph.get_state(thread_config(job_id))
     values = snapshot.values or {}
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
 
@@ -44,6 +45,7 @@ class StorageProtocol(Protocol):
         keys: list[str],
         *,
         concurrency: int | None = None,
+        dest_dir: Path | None = None,
     ) -> dict[str, Any]: ...
 
 

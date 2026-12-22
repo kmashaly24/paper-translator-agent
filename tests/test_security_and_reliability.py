@@ -18,7 +18,7 @@ from models.JobModel import JobStore
 from models.WorkerTaskModel import MemoryWorkerTaskStore, SupabaseWorkerTaskStore
 from stores.llm.providers.GeminiProvider import GeminiProvider
 from stores.llm.providers.OpenAIProvider import OpenAIProvider
-from stores.storage.providers.S3StorageProvider import StorageClient, StorageError
+from stores.storage.providers.S3StorageProvider import StorageError
 from tasks.pipeline import _run_idempotent
 from tasks.runtime import set_worker_runtime
 from tests.fakes import FakeLLM, FakePdfParser, FakePdfRenderer, FakeStorage

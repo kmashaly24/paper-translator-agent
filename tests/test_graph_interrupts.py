@@ -1,7 +1,7 @@
 from langgraph.types import Command
 
-from utils.checkpointer import build_checkpointer
 from graph.builder import build_graph, thread_config
+from utils.checkpointer import build_checkpointer
 
 
 def _interrupt_value(result):

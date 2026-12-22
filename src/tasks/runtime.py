@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-from utils.checkpointer import build_checkpointer
+from graph.builder import build_graph
 from helpers.config import Settings, get_settings
 from helpers.runtime import Runtime, build_runtime
 from helpers.tracing import configure_tracing
-from graph.builder import build_graph
 from models.job_model_factory import build_job_store
 from models.WorkerTaskModel import build_worker_task_store
+from utils.checkpointer import build_checkpointer
 
 _RUNTIME: Runtime | None = None
 _TASK_STORE = None

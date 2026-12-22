@@ -5,11 +5,10 @@ from utils.enrichment import (
 from utils.pdf_renderer import wrap_bidi_html
 from utils.placeholders import (
     missing_placeholders,
+    protect_tokens,
     repair_inline_placeholders,
     restore_missing_placeholders,
     restore_tokens,
-    protect_tokens,
-    unescape_html_entities,
     unescape_llm_text,
 )
 from utils.qa_validator import QAValidator

@@ -77,7 +77,7 @@ class OpenAIProvider(LLMProvider):
         return self._generate(prompt, model=model, temperature=temperature, schema=None)
 
     @traceable(name="openai_generate_structured", run_type="llm")
-    def generate_structured(
+    def generate_structured(  # type: ignore[override]
         self,
         prompt: str,
         schema: type[T],

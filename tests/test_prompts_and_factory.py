@@ -1,14 +1,14 @@
 import pytest
 
 from helpers.config import Settings
+from stores.llm.LLMProviderFactory import LLMFactory
+from stores.llm.providers.GeminiProvider import GeminiProvider
+from stores.llm.providers.OpenAIProvider import OpenAIProvider
 from stores.llm.templates.translator import (
     render_prerequisite_extraction,
     render_style_variants,
     render_translate_section,
 )
-from stores.llm.LLMProviderFactory import LLMFactory
-from stores.llm.providers.GeminiProvider import GeminiProvider
-from stores.llm.providers.OpenAIProvider import OpenAIProvider
 
 
 def test_prompt_templates_render_inputs() -> None:

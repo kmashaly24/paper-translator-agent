@@ -12,7 +12,8 @@ from uuid import uuid4
 from helpers.async_utils import run_async
 from helpers.config import Settings
 from models.enums import StorageEnum
-from stores.storage.providers.S3StorageProvider import OBJECT_PART_RE, StorageClient
+from stores.storage.providers.S3StorageProvider import OBJECT_PART_RE
+from stores.storage.StorageInterface import StorageProtocol
 from utils.domain_overrides import HEADING_REWRITES
 from utils.markdown_sections import HEADING_RE, REF_HEADING_RE
 from utils.placeholders import fig_token, math_token, table_token
@@ -464,7 +465,8 @@ def normalize_remote_parse(payload: dict[str, Any], image_dir: Path) -> dict[str
 
 
 def _markdown_from_payload(payload: dict[str, Any]) -> str:
-    document = payload.get("document") if isinstance(payload.get("document"), dict) else {}
+    raw_doc = payload.get("document")
+    document: dict[str, Any] = raw_doc if isinstance(raw_doc, dict) else {}
     for value in (
         payload.get("markdown"),
         payload.get("md_content"),
@@ -656,7 +658,7 @@ class PdfParser:
     def __init__(
         self,
         settings: Settings,
-        storage: StorageClient,
+        storage: StorageProtocol,
         extractor: RemoteDoclingClient | None = None,
     ) -> None:
         self.settings = settings

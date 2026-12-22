@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from typing import Any
 
 from fastapi import APIRouter, Request
@@ -21,12 +22,23 @@ def health() -> dict[str, str]:
 @router.get("/ready")
 def ready(request: Request) -> JSONResponse:
     runtime = request.app.state.runtime
+    ttl = float(getattr(runtime.settings, "ready_cache_ttl_seconds", 5.0) or 0.0)
+    now = time.monotonic()
+    cached = getattr(request.app.state, "ready_cache", None)
+    if (
+        ttl > 0
+        and cached is not None
+        and cached["runtime_id"] == id(runtime)
+        and (now - cached["ts"]) < ttl
+    ):
+        return JSONResponse(cached["payload"], status_code=cached["status_code"])
+
     checks: dict[str, Any] = {}
     ok = True
 
     checks["database"] = _check_database(runtime, request)
     checks["storage"] = _check_storage(runtime)
-    checks["redis"] = _check_redis(runtime)
+    checks["redis"] = _check_redis(runtime, request)
     checks["bucket"] = {
         "ok": bool(getattr(runtime.storage, "bucket", "")),
         "name": getattr(runtime.storage, "bucket", ""),
@@ -38,7 +50,15 @@ def ready(request: Request) -> JSONResponse:
 
     READY_GAUGE.set(1 if ok else 0)
     payload = {"status": "ready" if ok else "not_ready", "checks": checks}
-    return JSONResponse(payload, status_code=200 if ok else 503)
+    status_code = 200 if ok else 503
+    if ttl > 0:
+        request.app.state.ready_cache = {
+            "runtime_id": id(runtime),
+            "ts": now,
+            "payload": payload,
+            "status_code": status_code,
+        }
+    return JSONResponse(payload, status_code=status_code)
 
 
 def _check_database(runtime, request: Request) -> dict[str, Any]:
@@ -97,17 +117,26 @@ def _check_storage(runtime) -> dict[str, Any]:
         }
 
 
-def _check_redis(runtime) -> dict[str, Any]:
+def _get_redis_client(runtime, request: Request):
+    url = runtime.settings.redis_url
+    cached = getattr(request.app.state, "redis_client", None)
+    cached_url = getattr(request.app.state, "redis_client_url", None)
+    if cached is not None and cached_url == url:
+        return cached
+    import redis
+
+    client = redis.Redis.from_url(url, socket_connect_timeout=3)
+    request.app.state.redis_client = client
+    request.app.state.redis_client_url = url
+    return client
+
+
+def _check_redis(runtime, request: Request) -> dict[str, Any]:
     if runtime.settings.celery_task_always_eager:
         return {"ok": True, "skipped": True, "reason": "eager celery mode"}
     try:
-        import redis
-
-        client = redis.Redis.from_url(runtime.settings.redis_url, socket_connect_timeout=3)
-        try:
-            client.ping()
-        finally:
-            client.close()
+        client = _get_redis_client(runtime, request)
+        client.ping()
         return {"ok": True}
     except Exception:
         logger.warning("Readiness redis check failed", exc_info=True)

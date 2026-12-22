@@ -1,8 +1,16 @@
 from celery import Celery
+from celery.signals import setup_logging
 
 from helpers.config import get_settings
+from helpers.logging import configure_logging
 
 settings = get_settings()
+
+
+@setup_logging.connect
+def _configure_celery_logging(**_kwargs) -> None:
+    configure_logging(get_settings().log_level)
+
 
 celery_app = Celery(
     "paper_translator",

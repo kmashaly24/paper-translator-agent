@@ -27,7 +27,7 @@ from helpers.runtime import Runtime
 from models.assets import record_storage_asset, record_storage_assets, save_glossary
 from models.enums import JobStatusEnum, StorageEnum
 from routes.schemes.hitl import PrerequisiteResumeRequest, StyleResumeRequest
-from routes.schemes.prerequisites import PrerequisiteItem
+from routes.schemes.prerequisites import PrerequisiteCategory, PrerequisiteItem
 from routes.schemes.styles import StyleVariant
 from stores.llm.templates.translator import render_caption_translation
 from utils.domain_overrides import DEFAULT_QA_SOURCE_NUMBERS
@@ -68,7 +68,7 @@ def merge_short_heading_sections(sections: list[dict[str, Any]]) -> list[dict[st
     return merged
 
 
-def split_sections(markdown: str) -> list[dict[str, str]]:
+def split_sections(markdown: str) -> list[dict[str, Any]]:
     """Fallback heading splitter used when parsed sections are absent.
 
     Unlike ``utils.pdf_parser.split_parsed_sections`` (which also splits
@@ -79,7 +79,7 @@ def split_sections(markdown: str) -> list[dict[str, str]]:
     if not matches:
         return [{"title": "Document", "markdown": markdown.strip()}]
 
-    sections: list[dict[str, str]] = []
+    sections: list[dict[str, Any]] = []
     if matches[0].start() > 0:
         preamble = markdown[: matches[0].start()].strip()
         if preamble:
@@ -226,7 +226,7 @@ def extract_prerequisites(state: TranslatorState, runtime: Runtime) -> dict[str,
             PrerequisiteItem(
                 id=f"custom_{slugify(cleaned)}",
                 name=cleaned,
-                category="domain_technique",
+                category=PrerequisiteCategory.domain_technique,
                 evidence_quote=cleaned,
                 why_needed="The reader marked this custom term as unknown.",
             ).model_dump()
@@ -370,12 +370,12 @@ def translate_and_enrich(state: TranslatorState, runtime: Runtime) -> dict[str, 
         translated, _ = inject_prerequisite_explanations(translated, section_explanations)
         return translated
 
+    def _make_translate_job(idx: int, sec: dict[str, Any]):
+        return lambda: translate_one(idx, sec)
+
     translated_sections = run_async(
         gather_indexed(
-            [
-                (index, lambda index=index, section=section: translate_one(index, section))
-                for index, section in enumerate(sections)
-            ]
+            [(index, _make_translate_job(index, section)) for index, section in enumerate(sections)]
         )
     )
     explained_terms = {name for names in section_prereqs.values() for name in names}
@@ -530,10 +530,11 @@ def _translate_captions(items: list[dict[str, Any]], runtime: Runtime) -> list[d
         updated["caption_ar"] = caption_ar
         return updated
 
+    def _make_caption_job(entry: dict[str, Any]):
+        return lambda: translate_one(entry)
+
     return run_async(
-        gather_indexed(
-            [(index, lambda item=item: translate_one(item)) for index, item in enumerate(items)]
-        )
+        gather_indexed([(index, _make_caption_job(item)) for index, item in enumerate(items)])
     )
 
 

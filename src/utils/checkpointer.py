@@ -17,11 +17,14 @@ def build_checkpointer(settings: Settings | None = None):
     if backend != "postgres":
         raise ValueError(f"Unsupported checkpointer backend: {backend}")
 
+    from typing import Any
+
     from langgraph.checkpoint.postgres import PostgresSaver
+    from psycopg import Connection
     from psycopg.rows import dict_row
     from psycopg_pool import ConnectionPool
 
-    pool = ConnectionPool(
+    pool: ConnectionPool[Connection[dict[str, Any]]] = ConnectionPool(
         conninfo=normalize_database_url(cfg),
         min_size=max(1, cfg.db_pool_min_size),
         max_size=max(2, cfg.db_pool_max_size),

@@ -1,0 +1,21 @@
+[tool.ruff]
+target-version = "py312"
+line-length = 110
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B"]
+ignore = ["E501"]
+
+[tool.mypy]
+python_version = "3.12"
+mypy_path = "src"
+explicit_package_bases = true
+strict_optional = true
+ignore_missing_imports = true
+warn_unused_ignores = true
+
+[tool.vulture]
+min_confidence = 80
+paths = ["src"]
+exclude = ["src/models/db_schemes/translator/alembic/"]

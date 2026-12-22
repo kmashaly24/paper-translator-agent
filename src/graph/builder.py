@@ -4,7 +4,6 @@ from typing import Any
 
 from langgraph.graph import END, START, StateGraph
 
-from helpers.runtime import Runtime
 from graph.nodes import (
     extract_prerequisites,
     generate_style_variants,
@@ -13,6 +12,7 @@ from graph.nodes import (
     translate_and_enrich,
 )
 from graph.state import TranslatorState
+from helpers.runtime import Runtime
 
 
 def build_graph(runtime: Runtime, checkpointer: Any):

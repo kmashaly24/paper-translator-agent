@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from controllers.ProcessController import TranslatorLLM
 from helpers.config import Settings
 from helpers.protocols import (
     JobStoreProtocol,
@@ -12,11 +13,10 @@ from helpers.protocols import (
 )
 from models.job_model_factory import build_job_store
 from stores.llm.LLMProviderFactory import LLMFactory
+from stores.storage.providers.S3StorageProvider import StorageClient
 from stores.storage.StorageInterface import StorageProtocol
-from controllers.ProcessController import TranslatorLLM
 from utils.pdf_parser import PdfParser
 from utils.pdf_renderer import PdfRenderer
-from stores.storage.providers.S3StorageProvider import StorageClient
 
 
 @dataclass

@@ -2,10 +2,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from controllers.ProcessController import TranslationChunkResult
 from routes.schemes.prerequisites import PrerequisiteItem
 from routes.schemes.styles import StyleVariant, StyleVariantExtraction
 from stores.llm.templates.translator import STYLE_SPECS
-from controllers.ProcessController import TranslationChunkResult
 from utils.pdf_parser import MediaItem, ParseResult
 from utils.prerequisite_filter import filter_prerequisites
 
@@ -55,7 +55,7 @@ class FakeStorage:
             "failed": [item for item in results if not item["ok"]],
         }
 
-    async def download_files_parallel(self, keys, concurrency=None):
+    async def download_files_parallel(self, keys, concurrency=None, dest_dir=None):
         results = []
         for key in keys:
             try:

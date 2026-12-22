@@ -1,22 +1,42 @@
-from contextlib import asynccontextmanager
 import hmac
 import logging
+import re
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 
-from routes.base import router as health_router
-from routes.jobs import router as jobs_router
-from utils.checkpointer import build_checkpointer, close_checkpointer
+from graph.builder import build_graph
 from helpers.config import Settings, get_settings
+from helpers.logging import bind_job_id, configure_logging
 from helpers.runtime import Runtime, build_runtime
 from helpers.tracing import configure_tracing
-from graph.builder import build_graph
 from models.WorkerTaskModel import build_worker_task_store
+from routes.base import router as health_router
+from routes.jobs import router as jobs_router
 from tasks.runtime import set_worker_runtime
+from utils.checkpointer import build_checkpointer, close_checkpointer
 from utils.metrics import setup_metrics
 
 logger = logging.getLogger(__name__)
+
+_JOB_PATH_RE = re.compile(r"^/jobs/([A-Za-z0-9_-]+)(?:/|$)")
+
+
+class JobContextMiddleware:
+    """Bind job_id from /jobs/{job_id}/... into structured logging context."""
+
+    def __init__(self, app) -> None:
+        self.app = app
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        match = _JOB_PATH_RE.match(scope.get("path", ""))
+        job_id = match.group(1) if match and match.group(1) != "upload-url" else None
+        with bind_job_id(job_id):
+            await self.app(scope, receive, send)
 
 
 class APIKeyMiddleware:
@@ -76,19 +96,23 @@ def _close_quietly(obj: object, label: str) -> None:
 async def lifespan(app: FastAPI):
     if getattr(app.state, "runtime", None) is None:
         settings = get_settings()
+        configure_logging(settings.log_level)
         configure_tracing(settings)
         runtime = build_runtime(settings)
         attach_runtime(app, runtime)
     else:
+        settings = app.state.runtime.settings
+        configure_logging(settings.log_level)
         configure_tracing(get_settings())
     try:
         yield
     finally:
         close_checkpointer(getattr(app.state, "checkpointer", None))
-        runtime = getattr(app.state, "runtime", None)
-        if runtime is not None:
-            _close_quietly(runtime.job_store, "job_store")
-            _close_quietly(getattr(runtime.job_store, "client", None), "job_store.client")
+        _close_quietly(getattr(app.state, "redis_client", None), "redis_client")
+        shutdown_runtime = getattr(app.state, "runtime", None)
+        if shutdown_runtime is not None:
+            _close_quietly(shutdown_runtime.job_store, "job_store")
+            _close_quietly(getattr(shutdown_runtime.job_store, "client", None), "job_store.client")
         task_store = getattr(app.state, "task_store", None)
         if task_store is not None:
             _close_quietly(task_store, "task_store")
@@ -103,6 +127,7 @@ def create_app(runtime: Runtime | None = None, settings: Settings | None = None)
         lifespan=lifespan,
     )
     setup_metrics(app, resolved_settings)
+    app.add_middleware(JobContextMiddleware)
     keys = tuple(k.strip() for k in (resolved_settings.api_keys or "").split(",") if k.strip())
     if keys:
         exempt = {"/health", "/ready", resolved_settings.metrics_path or "/metrics"}

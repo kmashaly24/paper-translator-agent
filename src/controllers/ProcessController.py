@@ -8,6 +8,9 @@ from langsmith import traceable
 from pydantic import BaseModel, Field
 
 from helpers.config import Settings
+from routes.schemes.prerequisites import PrerequisiteExtraction, PrerequisiteItem
+from routes.schemes.styles import StyleVariant, StyleVariantExtraction
+from stores.llm.LLMInterface import LLMProvider
 from stores.llm.templates.translator import (
     STYLE_SPECS,
     render_explain_prerequisites,
@@ -20,9 +23,6 @@ from stores.llm.templates.translator import (
 from utils.enrichment import arabic_fallback_explanation
 from utils.markdown_sections import is_short_heading_text
 from utils.placeholders import unescape_llm_text
-from routes.schemes.prerequisites import PrerequisiteExtraction, PrerequisiteItem
-from routes.schemes.styles import StyleVariant, StyleVariantExtraction
-from stores.llm.LLMInterface import LLMProvider
 from utils.prerequisite_filter import filter_prerequisites
 from utils.qa_validator import ARABIC_ONLY_REMINDER, contains_cjk, strip_cjk
 
@@ -174,7 +174,9 @@ class TranslatorLLM:
     ) -> T:
         if hasattr(self.provider, "generate_structured_async"):
             return await self.provider.generate_structured_async(prompt, schema, **kwargs)
-        return await asyncio.to_thread(self.provider.generate_structured, prompt, schema, **kwargs)
+        return await asyncio.to_thread(
+            lambda: self.provider.generate_structured(prompt, schema, **kwargs)
+        )
 
     async def generate_style_variants_async(
         self, paragraph: str, target_language: str

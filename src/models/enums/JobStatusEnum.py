@@ -1,7 +1,7 @@
-from enum import Enum
+from enum import StrEnum
 
 
-class JobStatusEnum(str, Enum):
+class JobStatusEnum(StrEnum):
     CREATED = "created"
     QUEUED = "queued"
     RUNNING = "running"

@@ -7,6 +7,8 @@ from threading import Lock
 from typing import Any
 from uuid import uuid4
 
+from models.enums import JobStatusEnum
+
 
 def _utcnow() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -15,8 +17,8 @@ def _utcnow() -> str:
 @dataclass
 class JobRecord:
     job_id: str
-    status: str = "created"
-    stage: str = "created"
+    status: str = JobStatusEnum.CREATED
+    stage: str = JobStatusEnum.CREATED
     progress: float = 0.0
     storage_bucket: str = ""
     source_key: str = ""

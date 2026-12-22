@@ -32,7 +32,6 @@ RAW_TABLE_RE = re.compile(r"^\s*\|?(?:\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?\s*$"
 LITERAL_ESCAPE_RE = re.compile(r"(\\n\\n|\\\$|\$\\\$)")
 TRAILING_JSON_RE = re.compile(r'",\s*$')
 UNRESOLVED_RE = re.compile(r"\{\{(?:MATH|TABLE|FIG)_")
-FLIPPED_NUMBER_HINTS = ("4.28",)  # common BiDi failure of 28.4; QA logs only
 
 
 @dataclass
@@ -46,10 +45,6 @@ class QAIssue:
 class QAResult:
     markdown: str
     issues: list[QAIssue] = field(default_factory=list)
-
-    @property
-    def ok(self) -> bool:
-        return all(issue.fixed for issue in self.issues) or not self.issues
 
 
 class QAValidator:
@@ -88,11 +83,6 @@ class QAValidator:
                 )
             )
 
-        allowed = {
-            item.get("placeholder")
-            for item in (figure_manifest or [])
-            if item.get("placeholder")
-        }
         unresolved = UNRESOLVED_RE.findall(text)
         if unresolved:
             # Keep unresolved tokens visible for debugging, but record the issue.
@@ -146,18 +136,6 @@ class QAValidator:
             log("QA %s: %s", issue.code, issue.message)
 
         return QAResult(markdown=text.strip() + "\n", issues=issues)
-
-    def validate_html(self, html_text: str) -> list[QAIssue]:
-        issues: list[QAIssue] = []
-        if re.search(r"&amp;lt;|&amp;gt;|&n;lt;|&n;lt", html_text or ""):
-            issues.append(QAIssue("double_escaped_html", "Double-escaped HTML entities in final HTML", False))
-        if "\\$" in (html_text or ""):
-            issues.append(QAIssue("raw_dollar_escape", "Raw \\$ remains in final HTML", False))
-        if "com.github" in (html_text or "") or "com.google@" in (html_text or ""):
-            issues.append(QAIssue("reversed_url_or_email", "Reversed URL or email detected", False))
-        for issue in issues:
-            logger.warning("QA HTML %s: %s", issue.code, issue.message)
-        return issues
 
     @staticmethod
     def _unbalanced_parentheses(text: str) -> bool:

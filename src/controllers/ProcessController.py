@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 import re
+from typing import Any, TypeVar
 
 from langsmith import traceable
 from pydantic import BaseModel, Field
@@ -15,12 +17,16 @@ from stores.llm.templates.translator import (
     render_style_variants,
     render_translate_section,
 )
+from utils.enrichment import arabic_fallback_explanation
+from utils.markdown_sections import is_short_heading_text
 from utils.placeholders import unescape_llm_text
 from routes.schemes.prerequisites import PrerequisiteExtraction, PrerequisiteItem
 from routes.schemes.styles import StyleVariant, StyleVariantExtraction
 from stores.llm.LLMInterface import LLMProvider
 from utils.prerequisite_filter import filter_prerequisites
 from utils.qa_validator import ARABIC_ONLY_REMINDER, contains_cjk, strip_cjk
+
+T = TypeVar("T", bound=BaseModel)
 
 
 class GlossaryEntry(BaseModel):
@@ -160,11 +166,19 @@ class TranslatorLLM:
             )
         return StyleVariantExtraction(source_paragraph=paragraph, variants=variants)
 
+    async def _structured_async(
+        self,
+        prompt: str,
+        schema: type[T],
+        **kwargs: Any,
+    ) -> T:
+        if hasattr(self.provider, "generate_structured_async"):
+            return await self.provider.generate_structured_async(prompt, schema, **kwargs)
+        return await asyncio.to_thread(self.provider.generate_structured, prompt, schema, **kwargs)
+
     async def generate_style_variants_async(
         self, paragraph: str, target_language: str
     ) -> StyleVariantExtraction:
-        import asyncio
-
         async def one(spec: dict[str, str]) -> StyleVariant:
             prompt = render_style_variant(
                 paragraph,
@@ -173,10 +187,7 @@ class TranslatorLLM:
                 spec["name"],
                 spec["description"],
             )
-            if hasattr(self.provider, "generate_structured_async"):
-                variant = await self.provider.generate_structured_async(prompt, StyleVariant)
-            else:
-                variant = await asyncio.to_thread(self.provider.generate_structured, prompt, StyleVariant)
+            variant = await self._structured_async(prompt, StyleVariant)
             return StyleVariant(
                 id=spec["id"],
                 name=variant.name or spec["name"],
@@ -194,10 +205,7 @@ class TranslatorLLM:
     ) -> dict[str, str]:
         excerpt = self._bounded_text(markdown, self.settings.llm_max_input_tokens)
         prompt = render_frozen_glossary(excerpt, prerequisite_terms)
-        if hasattr(self.provider, "generate_structured_async"):
-            extracted = await self.provider.generate_structured_async(prompt, FrozenGlossaryExtraction)
-        else:
-            extracted = self.provider.generate_structured(prompt, FrozenGlossaryExtraction)
+        extracted = await self._structured_async(prompt, FrozenGlossaryExtraction)
         glossary: dict[str, str] = {}
         for entry in extracted.entries:
             if entry.source and entry.target and entry.source not in glossary:
@@ -249,8 +257,6 @@ class TranslatorLLM:
         unknown_prerequisites: list[PrerequisiteItem],
         target_language: str,
     ) -> TranslationChunkResult:
-        import asyncio
-
         chunks = self.chunk_markdown(section_markdown)
         translated_parts: list[str] = []
         frozen = dict(glossary)
@@ -296,7 +302,6 @@ class TranslatorLLM:
             }
         except Exception:
             explained = {}
-        from utils.enrichment import arabic_fallback_explanation
 
         for item in unknown_prerequisites:
             explained.setdefault(
@@ -323,40 +328,19 @@ class TranslatorLLM:
         return result
 
     async def _translate_chunk_async(self, prompt: str) -> GeminiTranslationChunk:
-        import asyncio
-
-        if hasattr(self.provider, "generate_structured_async"):
-            result = await self.provider.generate_structured_async(
-                prompt,
-                GeminiTranslationChunk,
-                quality=True,
-                temperature=self.settings.llm_temperature,
-            )
-        else:
-            result = await asyncio.to_thread(
-                self.provider.generate_structured,
-                prompt,
-                GeminiTranslationChunk,
-                quality=True,
-                temperature=self.settings.llm_temperature,
-            )
+        result = await self._structured_async(
+            prompt,
+            GeminiTranslationChunk,
+            quality=True,
+            temperature=self.settings.llm_temperature,
+        )
         if contains_cjk(result.translated_markdown):
-            retry_prompt = prompt + "\n\n" + ARABIC_ONLY_REMINDER
-            if hasattr(self.provider, "generate_structured_async"):
-                result = await self.provider.generate_structured_async(
-                    retry_prompt,
-                    GeminiTranslationChunk,
-                    quality=True,
-                    temperature=0.0,
-                )
-            else:
-                result = await asyncio.to_thread(
-                    self.provider.generate_structured,
-                    retry_prompt,
-                    GeminiTranslationChunk,
-                    quality=True,
-                    temperature=0.0,
-                )
+            result = await self._structured_async(
+                prompt + "\n\n" + ARABIC_ONLY_REMINDER,
+                GeminiTranslationChunk,
+                quality=True,
+                temperature=0.0,
+            )
         if contains_cjk(result.translated_markdown):
             result.translated_markdown = strip_cjk(result.translated_markdown)
         return result
@@ -389,8 +373,4 @@ def _merge_short_heading_chunks(chunks: list[str]) -> list[str]:
 
 
 def _is_short_heading_chunk(chunk: str) -> bool:
-    lines = [line.strip() for line in (chunk or "").splitlines() if line.strip()]
-    if len(lines) != 1:
-        return False
-    line = lines[0]
-    return line.startswith("#") or len(line) <= 60
+    return is_short_heading_text(chunk, allow_empty=False)

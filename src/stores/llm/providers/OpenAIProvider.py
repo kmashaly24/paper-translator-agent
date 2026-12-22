@@ -3,13 +3,13 @@ from __future__ import annotations
 import json
 import logging
 import re
-import time
 from typing import Any, TypeVar
 
 from langsmith import traceable
 from pydantic import BaseModel, ValidationError
 
 from helpers.config import Settings
+from helpers.retry import retry_sync
 from stores.llm.LLMInterface import LLMProvider
 
 logger = logging.getLogger(__name__)
@@ -86,23 +86,27 @@ class OpenAIProvider(LLMProvider):
         temperature: float = 0.1,
     ) -> T:
         model = self.settings.openai_quality_model if quality else self.settings.openai_model
-        last_error: Exception | None = None
-        attempts = max(1, self.settings.llm_max_retries)
-        for attempt in range(1, attempts + 1):
-            try:
-                raw = self._generate(
-                    prompt,
-                    model=model,
-                    temperature=temperature,
-                    schema=schema,
-                )
-                return schema.model_validate_json(extract_json_payload(raw))
-            except (ValidationError, json.JSONDecodeError, ValueError) as exc:
-                last_error = exc
-                logger.warning("Structured OpenAI output failed on attempt %s: %s", attempt, exc)
-                if attempt < attempts:
-                    time.sleep(min(2 ** (attempt - 1), 8))
-        raise RuntimeError(f"OpenAI structured output failed: {last_error}") from last_error
+
+        def attempt_call() -> T:
+            raw = self._generate(
+                prompt,
+                model=model,
+                temperature=temperature,
+                schema=schema,
+            )
+            return schema.model_validate_json(extract_json_payload(raw))
+
+        try:
+            return retry_sync(
+                attempt_call,
+                attempts=self.settings.llm_max_retries,
+                retry_on=lambda exc: isinstance(exc, (ValidationError, json.JSONDecodeError, ValueError)),
+                on_retry=lambda n, exc: logger.warning(
+                    "Structured OpenAI output failed on attempt %s: %s", n, exc
+                ),
+            )
+        except (ValidationError, json.JSONDecodeError, ValueError) as exc:
+            raise RuntimeError(f"OpenAI structured output failed: {exc}") from exc
 
     @staticmethod
     def _is_retryable(exc: Exception) -> bool:
@@ -123,38 +127,39 @@ class OpenAIProvider(LLMProvider):
         schema: type[BaseModel] | None,
     ) -> str:
         client = self._ensure_client()
-        last_error: Exception | None = None
-        attempts = max(1, self.settings.llm_max_retries)
-        for attempt in range(1, attempts + 1):
-            try:
-                kwargs: dict[str, Any] = {
-                    "model": model,
-                    "temperature": temperature,
-                    "messages": [{"role": "user", "content": prompt}],
+
+        def attempt_call() -> str:
+            kwargs: dict[str, Any] = {
+                "model": model,
+                "temperature": temperature,
+                "messages": [{"role": "user", "content": prompt}],
+            }
+            if self.settings.openai_disable_reasoning:
+                # Ollama maps reasoning_effort=none to think=false on /v1/chat/completions.
+                kwargs["reasoning_effort"] = "none"
+                if self.settings.openai_base_url:
+                    kwargs["extra_body"] = {"think": False}
+            if schema is not None:
+                kwargs["response_format"] = {
+                    "type": "json_schema",
+                    "json_schema": {
+                        "name": schema.__name__,
+                        "schema": schema.model_json_schema(),
+                        "strict": False,
+                    },
                 }
-                if self.settings.openai_disable_reasoning:
-                    # Ollama maps reasoning_effort=none to think=false on /v1/chat/completions.
-                    kwargs["reasoning_effort"] = "none"
-                    if self.settings.openai_base_url:
-                        kwargs["extra_body"] = {"think": False}
-                if schema is not None:
-                    kwargs["response_format"] = {
-                        "type": "json_schema",
-                        "json_schema": {
-                            "name": schema.__name__,
-                            "schema": schema.model_json_schema(),
-                            "strict": False,
-                        },
-                    }
-                response = client.chat.completions.create(**kwargs)
-                text = (response.choices[0].message.content or "").strip()
-                if not text:
-                    raise ValueError("Empty OpenAI response")
-                return text
-            except Exception as exc:  # noqa: BLE001
-                last_error = exc
-                logger.warning("OpenAI call failed on attempt %s: %s", attempt, exc)
-                if attempt >= attempts or not self._is_retryable(exc):
-                    break
-                time.sleep(min(2 ** (attempt - 1), 8))
-        raise RuntimeError(f"OpenAI request failed: {last_error}") from last_error
+            response = client.chat.completions.create(**kwargs)
+            text = (response.choices[0].message.content or "").strip()
+            if not text:
+                raise ValueError("Empty OpenAI response")
+            return text
+
+        try:
+            return retry_sync(
+                attempt_call,
+                attempts=self.settings.llm_max_retries,
+                retry_on=self._is_retryable,
+                on_retry=lambda n, exc: logger.warning("OpenAI call failed on attempt %s: %s", n, exc),
+            )
+        except Exception as exc:  # noqa: BLE001
+            raise RuntimeError(f"OpenAI request failed: {exc}") from exc

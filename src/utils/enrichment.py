@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import re
-from typing import Iterable
 
 PREREQ_BLOCK_RE = re.compile(
     r":::prereq\[(?P<term>[^\]]+)\]\s*(?P<body>.*?)\s*:::",
@@ -75,10 +74,6 @@ def dedupe_prereq_blocks(markdown: str) -> str:
     cleaned = PREREQ_BLOCK_RE.sub(replace, markdown or "")
     cleaned = LEGACY_EXPLANATION_RE.sub("", cleaned)
     return re.sub(r"\n{3,}", "\n\n", cleaned).strip()
-
-
-def collect_explained_terms(markdown: str) -> set[str]:
-    return {normalize_term(match.group("term")) for match in PREREQ_BLOCK_RE.finditer(markdown or "")}
 
 
 def arabic_fallback_explanation(term: str, why_needed: str) -> str:

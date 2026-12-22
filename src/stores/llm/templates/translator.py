@@ -132,6 +132,13 @@ Items:
 {items_json}
 """.strip()
 
+CAPTION_TRANSLATION_TEMPLATE = (
+    "Translate this caption into Arabic. Keep the figure/table number. "
+    "Output ONLY Arabic text and original English technical terms. "
+    "NEVER output Chinese or CJK characters under any circumstances. "
+    "Return only the Arabic caption.\n{caption}"
+)
+
 
 def render_prerequisite_extraction(excerpt: str, max_items: int = 12) -> str:
     return PREREQUISITE_EXTRACTION_TEMPLATE.format(excerpt=excerpt, max_items=max_items)
@@ -175,6 +182,10 @@ def render_explain_prerequisites(items: list[dict]) -> str:
     return EXPLAIN_PREREQ_TEMPLATE.format(items_json=json.dumps(items, ensure_ascii=False))
 
 
+def render_caption_translation(caption: str) -> str:
+    return CAPTION_TRANSLATION_TEMPLATE.format(caption=caption)
+
+
 def render_translate_section(
     *,
     section: str,
@@ -193,6 +204,5 @@ def render_translate_section(
         style_description=style_description,
         style_example=style_example,
         glossary_json=json.dumps(glossary, ensure_ascii=False),
-        unknown_json=json.dumps(unknown_prerequisites, ensure_ascii=False),
         section=section,
     )

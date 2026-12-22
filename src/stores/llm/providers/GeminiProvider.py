@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import time
 from typing import Any, TypeVar
 from weakref import WeakKeyDictionary
 
@@ -11,6 +10,7 @@ from langsmith import traceable
 from pydantic import BaseModel, ValidationError
 
 from helpers.config import Settings
+from helpers.retry import retry_async, retry_sync
 from stores.llm.LLMInterface import LLMProvider
 
 logger = logging.getLogger(__name__)
@@ -87,23 +87,27 @@ class GeminiProvider(LLMProvider):
         temperature: float = 0.1,
     ) -> T:
         model = self.settings.gemini_quality_model if quality else self.settings.gemini_model
-        last_error: Exception | None = None
-        attempts = max(1, self.settings.gemini_max_retries)
-        for attempt in range(1, attempts + 1):
-            try:
-                raw = self._generate(
-                    prompt,
-                    model=model,
-                    temperature=temperature,
-                    schema=schema,
-                )
-                return schema.model_validate_json(raw)
-            except (ValidationError, json.JSONDecodeError, ValueError) as exc:
-                last_error = exc
-                logger.warning("Structured Gemini output failed on attempt %s: %s", attempt, exc)
-                if attempt < attempts:
-                    time.sleep(min(2 ** (attempt - 1), 8))
-        raise RuntimeError(f"Gemini structured output failed: {last_error}") from last_error
+
+        def attempt_call() -> T:
+            raw = self._generate(
+                prompt,
+                model=model,
+                temperature=temperature,
+                schema=schema,
+            )
+            return schema.model_validate_json(raw)
+
+        try:
+            return retry_sync(
+                attempt_call,
+                attempts=self.settings.gemini_max_retries,
+                retry_on=lambda exc: isinstance(exc, (ValidationError, json.JSONDecodeError, ValueError)),
+                on_retry=lambda n, exc: logger.warning(
+                    "Structured Gemini output failed on attempt %s: %s", n, exc
+                ),
+            )
+        except (ValidationError, json.JSONDecodeError, ValueError) as exc:
+            raise RuntimeError(f"Gemini structured output failed: {exc}") from exc
 
     def _generate(
         self,
@@ -121,26 +125,26 @@ class GeminiProvider(LLMProvider):
             config_kwargs["response_mime_type"] = "application/json"
             config_kwargs["response_json_schema"] = gemini_json_schema(schema)
 
-        last_error: Exception | None = None
-        attempts = max(1, self.settings.gemini_max_retries)
-        for attempt in range(1, attempts + 1):
-            try:
-                response = client.models.generate_content(
-                    model=model,
-                    contents=prompt,
-                    config=types.GenerateContentConfig(**config_kwargs),
-                )
-                text = (response.text or "").strip()
-                if not text:
-                    raise ValueError("Empty Gemini response")
-                return text
-            except Exception as exc:  # noqa: BLE001
-                last_error = exc
-                logger.warning("Gemini call failed on attempt %s: %s", attempt, exc)
-                if attempt >= attempts or (not self._is_retryable(exc) and not isinstance(exc, ValueError)):
-                    break
-                time.sleep(min(2 ** (attempt - 1), 8))
-        raise RuntimeError(f"Gemini request failed: {last_error}") from last_error
+        def attempt_call() -> str:
+            response = client.models.generate_content(
+                model=model,
+                contents=prompt,
+                config=types.GenerateContentConfig(**config_kwargs),
+            )
+            text = (response.text or "").strip()
+            if not text:
+                raise ValueError("Empty Gemini response")
+            return text
+
+        try:
+            return retry_sync(
+                attempt_call,
+                attempts=self.settings.gemini_max_retries,
+                retry_on=lambda exc: self._is_retryable(exc) or isinstance(exc, ValueError),
+                on_retry=lambda n, exc: logger.warning("Gemini call failed on attempt %s: %s", n, exc),
+            )
+        except Exception as exc:  # noqa: BLE001
+            raise RuntimeError(f"Gemini request failed: {exc}") from exc
 
     def _ensure_async_client(self) -> Any:
         if self._async_client is not None:
@@ -186,23 +190,27 @@ class GeminiProvider(LLMProvider):
         temperature: float = 0.1,
     ) -> T:
         model = self.settings.gemini_quality_model if quality else self.settings.gemini_model
-        last_error: Exception | None = None
-        attempts = max(1, self.settings.gemini_max_retries)
-        for attempt in range(1, attempts + 1):
-            try:
-                raw = await self._generate_async(
-                    prompt,
-                    model=model,
-                    temperature=temperature,
-                    schema=schema,
-                )
-                return schema.model_validate_json(raw)
-            except (ValidationError, json.JSONDecodeError, ValueError) as exc:
-                last_error = exc
-                logger.warning("Async structured Gemini output failed on attempt %s: %s", attempt, exc)
-                if attempt < attempts:
-                    await asyncio.sleep(min(2 ** (attempt - 1), 8))
-        raise RuntimeError(f"Gemini structured output failed: {last_error}") from last_error
+
+        async def attempt_call() -> T:
+            raw = await self._generate_async(
+                prompt,
+                model=model,
+                temperature=temperature,
+                schema=schema,
+            )
+            return schema.model_validate_json(raw)
+
+        try:
+            return await retry_async(
+                attempt_call,
+                attempts=self.settings.gemini_max_retries,
+                retry_on=lambda exc: isinstance(exc, (ValidationError, json.JSONDecodeError, ValueError)),
+                on_retry=lambda n, exc: logger.warning(
+                    "Async structured Gemini output failed on attempt %s: %s", n, exc
+                ),
+            )
+        except (ValidationError, json.JSONDecodeError, ValueError) as exc:
+            raise RuntimeError(f"Gemini structured output failed: {exc}") from exc
 
     async def _generate_async(
         self,
@@ -220,24 +228,26 @@ class GeminiProvider(LLMProvider):
             config_kwargs["response_mime_type"] = "application/json"
             config_kwargs["response_json_schema"] = gemini_json_schema(schema)
 
-        last_error: Exception | None = None
-        attempts = max(1, self.settings.gemini_max_retries)
-        for attempt in range(1, attempts + 1):
-            try:
-                async with self._get_semaphore():
-                    response = await client.aio.models.generate_content(
-                        model=model,
-                        contents=prompt,
-                        config=types.GenerateContentConfig(**config_kwargs),
-                    )
-                text = (response.text or "").strip()
-                if not text:
-                    raise ValueError("Empty Gemini response")
-                return text
-            except Exception as exc:  # noqa: BLE001
-                last_error = exc
-                logger.warning("Async Gemini call failed on attempt %s: %s", attempt, exc)
-                if attempt >= attempts or (not self._is_retryable(exc) and not isinstance(exc, ValueError)):
-                    break
-                await asyncio.sleep(min(2 ** (attempt - 1), 8))
-        raise RuntimeError(f"Gemini request failed: {last_error}") from last_error
+        async def attempt_call() -> str:
+            async with self._get_semaphore():
+                response = await client.aio.models.generate_content(
+                    model=model,
+                    contents=prompt,
+                    config=types.GenerateContentConfig(**config_kwargs),
+                )
+            text = (response.text or "").strip()
+            if not text:
+                raise ValueError("Empty Gemini response")
+            return text
+
+        try:
+            return await retry_async(
+                attempt_call,
+                attempts=self.settings.gemini_max_retries,
+                retry_on=lambda exc: self._is_retryable(exc) or isinstance(exc, ValueError),
+                on_retry=lambda n, exc: logger.warning(
+                    "Async Gemini call failed on attempt %s: %s", n, exc
+                ),
+            )
+        except Exception as exc:  # noqa: BLE001
+            raise RuntimeError(f"Gemini request failed: {exc}") from exc

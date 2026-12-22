@@ -22,8 +22,3 @@ def normalize_database_url(settings: Settings) -> str:
     if parsed.port == 6543:
         query.setdefault("prepare_threshold", "0")
     return urlunparse(parsed._replace(query=urlencode(query)))
-
-
-def is_transaction_pooler(database_url: str) -> bool:
-    parsed = urlparse(database_url)
-    return parsed.port == 6543 or "pooler.supabase.com" in (parsed.hostname or "")

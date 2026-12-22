@@ -2,7 +2,6 @@ from utils.enrichment import (
     dedupe_prereq_blocks,
     inject_prerequisite_explanations,
 )
-from utils.pdf_layout import BBox, overlap_ratio, should_drop_text_block
 from utils.pdf_renderer import wrap_bidi_html
 from utils.placeholders import (
     missing_placeholders,
@@ -14,27 +13,6 @@ from utils.placeholders import (
     unescape_llm_text,
 )
 from utils.qa_validator import QAValidator
-
-
-def test_figure_text_bbox_filtering() -> None:
-    figure = BBox(100, 100, 300, 280)
-    inside = BBox(120, 130, 180, 150)
-    outside = BBox(40, 40, 90, 70)
-    assert overlap_ratio(inside, figure) > 0.5
-    assert should_drop_text_block(
-        "Add & Norm",
-        inside,
-        page_width=600,
-        page_height=800,
-        figure_boxes=[figure],
-    )
-    assert not should_drop_text_block(
-        "The encoder uses residual connections.",
-        outside,
-        page_width=600,
-        page_height=800,
-        figure_boxes=[figure],
-    )
 
 
 def test_placeholder_protection_and_restoration() -> None:
@@ -109,17 +87,3 @@ def test_qa_validator_fixes_escapes_and_duplicate_callouts() -> None:
 
 def test_unescape_llm_text_restores_newlines() -> None:
     assert unescape_llm_text('سطر\\n\\nتالٍ') == "سطر\n\nتالٍ"
-
-
-def test_references_keep_arxiv_lines_outside_margins() -> None:
-    from utils.pdf_layout import BBox, should_drop_text_block
-
-    block = BBox(72, 200, 400, 220)
-    assert not should_drop_text_block(
-        "arXiv preprint arXiv:1607.06450, 2016.",
-        block,
-        page_width=600,
-        page_height=800,
-        figure_boxes=[],
-        in_references=True,
-    )

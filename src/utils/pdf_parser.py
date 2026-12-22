@@ -9,18 +9,17 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from helpers.async_utils import run_async
 from helpers.config import Settings
-from utils.placeholders import fig_token, math_token, table_token
+from models.enums import StorageEnum
 from stores.storage.providers.S3StorageProvider import OBJECT_PART_RE, StorageClient
+from utils.domain_overrides import HEADING_REWRITES
+from utils.markdown_sections import HEADING_RE, REF_HEADING_RE
+from utils.placeholders import fig_token, math_token, table_token
 from utils.temp_cleanup import cleanup_temp_dir
 
 SAFE_KIND_RE = re.compile(r"^[A-Za-z0-9_-]+$")
-
-REF_HEADING_RE = re.compile(r"^(references|bibliography|works cited)\s*$", re.IGNORECASE)
 PAGE_NUMBER_RE = re.compile(r"^(?:page\s*)?\d+(?:\s*/\s*\d+)?$|^--\s*\d+\s+of\s+\d+\s*--$", re.I)
-ARXIV_WATERMARK_RE = re.compile(r"arxiv:\s*\d{4}\.\d{4,5}", re.I)
-CAPTION_RE = re.compile(r"^(figure|fig\.|table)\s*\d+", re.I)
-DROP_LABELS = {"PAGE_HEADER", "PAGE_FOOTER"}
 logger = logging.getLogger(__name__)
 
 
@@ -84,6 +83,88 @@ def should_drop_structured_item(item_type: str, text: str = "") -> bool:
     return False
 
 
+def _media_entry(
+    *,
+    path: Any,
+    kind: str,
+    page: int,
+    caption: str,
+    bbox: list[Any],
+    placeholder: str,
+    image_id: str,
+    image_name: str,
+) -> dict[str, Any]:
+    return {
+        "path": path,
+        "kind": kind,
+        "page": page,
+        "caption": caption,
+        "bbox": bbox,
+        "placeholder": placeholder,
+        "image_id": image_id,
+        "image_name": image_name,
+    }
+
+
+def _figure_manifest_entry(
+    *,
+    index: int,
+    token: str,
+    caption: str,
+    page: int,
+    bbox: list[Any],
+) -> dict[str, Any]:
+    return {
+        "image_id": f"fig_{index:03d}",
+        "placeholder": token,
+        "caption": caption,
+        "page": page,
+        "kind": StorageEnum.FIGURE.value,
+        "bbox": bbox,
+        "token": token,
+    }
+
+
+def _table_manifest_entry(
+    *,
+    index: int,
+    token: str,
+    page: int,
+    caption: str,
+    html: str,
+    image_name: str,
+    bbox: list[Any],
+) -> dict[str, Any]:
+    return {
+        "table_id": f"table_{index:03d}",
+        "placeholder": token,
+        "page": page,
+        "caption": caption,
+        "html": html,
+        "image_name": image_name,
+        "bbox": bbox,
+    }
+
+
+def _math_manifest_entry(
+    *,
+    index: int,
+    token: str,
+    latex: str,
+    display: bool,
+    page: int,
+    image_name: str = "",
+) -> dict[str, Any]:
+    return {
+        "math_id": f"math_{index:03d}",
+        "placeholder": token,
+        "latex": latex,
+        "display": display,
+        "page": page,
+        "image_name": image_name,
+    }
+
+
 def map_structured_items(items: list[dict[str, Any]]) -> dict[str, Any]:
     """Turn ordered Docling-like items into Markdown, placeholders, and manifests."""
     markdown_parts: list[str] = []
@@ -104,33 +185,30 @@ def map_structured_items(items: list[dict[str, Any]]) -> dict[str, Any]:
         if item_type == "caption" and _caption_already_attached(text, skip_caption_texts):
             continue
 
+        page = int(item.get("page") or 0)
+        bbox = item.get("bbox") or []
+
         if item_type == "figure":
             fig_index += 1
             token = fig_token(fig_index)
             caption = str(item.get("caption") or "").strip()
             image_name = item.get("image_name") or f"fig_{fig_index:03d}.png"
             media_files.append(
-                {
-                    "path": item.get("path"),
-                    "kind": "figure",
-                    "page": int(item.get("page") or 0),
-                    "caption": caption,
-                    "bbox": item.get("bbox") or [],
-                    "placeholder": token,
-                    "image_id": f"fig_{fig_index:03d}",
-                    "image_name": image_name,
-                }
+                _media_entry(
+                    path=item.get("path"),
+                    kind=StorageEnum.FIGURE.value,
+                    page=page,
+                    caption=caption,
+                    bbox=bbox,
+                    placeholder=token,
+                    image_id=f"fig_{fig_index:03d}",
+                    image_name=image_name,
+                )
             )
             figure_manifest.append(
-                {
-                    "image_id": f"fig_{fig_index:03d}",
-                    "placeholder": token,
-                    "caption": caption,
-                    "page": int(item.get("page") or 0),
-                    "kind": "figure",
-                    "bbox": item.get("bbox") or [],
-                    "token": token,
-                }
+                _figure_manifest_entry(
+                    index=fig_index, token=token, caption=caption, page=page, bbox=bbox
+                )
             )
             markdown_parts.append(token)
             if caption:
@@ -144,27 +222,27 @@ def map_structured_items(items: list[dict[str, Any]]) -> dict[str, Any]:
             html = str(item.get("html") or "").strip()
             image_name = item.get("image_name") or f"table_{table_index:03d}.png"
             media_files.append(
-                {
-                    "path": item.get("path"),
-                    "kind": "table",
-                    "page": int(item.get("page") or 0),
-                    "caption": caption,
-                    "bbox": item.get("bbox") or [],
-                    "placeholder": token,
-                    "image_id": f"table_{table_index:03d}",
-                    "image_name": image_name,
-                }
+                _media_entry(
+                    path=item.get("path"),
+                    kind=StorageEnum.TABLE.value,
+                    page=page,
+                    caption=caption,
+                    bbox=bbox,
+                    placeholder=token,
+                    image_id=f"table_{table_index:03d}",
+                    image_name=image_name,
+                )
             )
             table_manifest.append(
-                {
-                    "table_id": f"table_{table_index:03d}",
-                    "placeholder": token,
-                    "page": int(item.get("page") or 0),
-                    "caption": caption,
-                    "html": html,
-                    "image_name": image_name,
-                    "bbox": item.get("bbox") or [],
-                }
+                _table_manifest_entry(
+                    index=table_index,
+                    token=token,
+                    page=page,
+                    caption=caption,
+                    html=html,
+                    image_name=image_name,
+                    bbox=bbox,
+                )
             )
             markdown_parts.append(token)
             if caption:
@@ -176,27 +254,27 @@ def map_structured_items(items: list[dict[str, Any]]) -> dict[str, Any]:
             token = math_token(math_index)
             latex = str(item.get("latex") or text).strip()
             math_manifest.append(
-                {
-                    "math_id": f"math_{math_index:03d}",
-                    "placeholder": token,
-                    "latex": latex,
-                    "display": bool(item.get("display", True)),
-                    "page": int(item.get("page") or 0),
-                    "image_name": item.get("image_name") or "",
-                }
+                _math_manifest_entry(
+                    index=math_index,
+                    token=token,
+                    latex=latex,
+                    display=bool(item.get("display", True)),
+                    page=page,
+                    image_name=item.get("image_name") or "",
+                )
             )
             if item.get("path"):
                 media_files.append(
-                    {
-                        "path": item.get("path"),
-                        "kind": "math",
-                        "page": int(item.get("page") or 0),
-                        "caption": "",
-                        "bbox": item.get("bbox") or [],
-                        "placeholder": token,
-                        "image_id": f"math_{math_index:03d}",
-                        "image_name": item.get("image_name") or f"math_{math_index:03d}.png",
-                    }
+                    _media_entry(
+                        path=item.get("path"),
+                        kind=StorageEnum.MATH.value,
+                        page=page,
+                        caption="",
+                        bbox=bbox,
+                        placeholder=token,
+                        image_id=f"math_{math_index:03d}",
+                        image_name=item.get("image_name") or f"math_{math_index:03d}.png",
+                    )
                 )
             markdown_parts.append(token)
             continue
@@ -214,16 +292,14 @@ def map_structured_items(items: list[dict[str, Any]]) -> dict[str, Any]:
             continue
 
         if text:
-            protected, math_index = protect_inline_math(text, math_manifest, math_index, int(item.get("page") or 0))
+            protected, math_index = protect_inline_math(text, math_manifest, math_index, page)
             markdown_parts.append(protected)
 
     markdown = "\n\n".join(part for part in markdown_parts if str(part).strip()).strip() + "\n"
     markdown = share_figure_captions(markdown, figure_manifest)
     markdown = number_reference_entries(markdown)
-    markdown = markdown.replace(
-        "## Attention Visualizations Input-Input Layer5",
-        "## Attention Visualizations",
-    )
+    for source_heading, target_heading in HEADING_REWRITES:
+        markdown = markdown.replace(source_heading, target_heading)
     return {
         "markdown": markdown,
         "media_files": media_files,
@@ -425,27 +501,19 @@ def _materialize_remote_assets(
         path = image_dir / name
         path.write_bytes(data)
         figures.append(
-            {
-                "image_id": f"fig_{index:03d}",
-                "placeholder": token,
-                "caption": caption,
-                "page": page,
-                "kind": "figure",
-                "bbox": [],
-                "token": token,
-            }
+            _figure_manifest_entry(index=index, token=token, caption=caption, page=page, bbox=[])
         )
         media.append(
-            {
-                "path": path,
-                "kind": "figure",
-                "page": page,
-                "caption": caption,
-                "bbox": [],
-                "placeholder": token,
-                "image_id": f"fig_{index:03d}",
-                "image_name": name,
-            }
+            _media_entry(
+                path=path,
+                kind=StorageEnum.FIGURE.value,
+                page=page,
+                caption=caption,
+                bbox=[],
+                placeholder=token,
+                image_id=f"fig_{index:03d}",
+                image_name=name,
+            )
         )
         return token
 
@@ -461,15 +529,15 @@ def _materialize_remote_assets(
         index = len(tables) + 1
         token = table_token(index)
         tables.append(
-            {
-                "table_id": f"table_{index:03d}",
-                "placeholder": token,
-                "page": 0,
-                "caption": "",
-                "html": match.group(0),
-                "image_name": "",
-                "bbox": [],
-            }
+            _table_manifest_entry(
+                index=index,
+                token=token,
+                page=0,
+                caption="",
+                html=match.group(0),
+                image_name="",
+                bbox=[],
+            )
         )
         return token
 
@@ -480,14 +548,7 @@ def _materialize_remote_assets(
         index = len(maths) + 1
         token = math_token(index)
         maths.append(
-            {
-                "math_id": f"math_{index:03d}",
-                "placeholder": token,
-                "latex": latex,
-                "display": True,
-                "page": 0,
-                "image_name": "",
-            }
+            _math_manifest_entry(index=index, token=token, latex=latex, display=True, page=0)
         )
         return token
 
@@ -508,33 +569,32 @@ def _materialize_remote_assets(
                 index = len(tables) + 1
                 token = table_token(index)
                 image_name = ""
-                path = None
                 if data:
                     image_name = f"table_{index:03d}.png"
                     path = image_dir / image_name
                     path.write_bytes(data)
                     media.append(
-                        {
-                            "path": path,
-                            "kind": "table",
-                            "page": page,
-                            "caption": caption,
-                            "bbox": [],
-                            "placeholder": token,
-                            "image_id": f"table_{index:03d}",
-                            "image_name": image_name,
-                        }
+                        _media_entry(
+                            path=path,
+                            kind=StorageEnum.TABLE.value,
+                            page=page,
+                            caption=caption,
+                            bbox=[],
+                            placeholder=token,
+                            image_id=f"table_{index:03d}",
+                            image_name=image_name,
+                        )
                     )
                 tables.append(
-                    {
-                        "table_id": f"table_{index:03d}",
-                        "placeholder": token,
-                        "page": page,
-                        "caption": caption,
-                        "html": str(item.get("html") or ""),
-                        "image_name": image_name,
-                        "bbox": [],
-                    }
+                    _table_manifest_entry(
+                        index=index,
+                        token=token,
+                        page=page,
+                        caption=caption,
+                        html=str(item.get("html") or ""),
+                        image_name=image_name,
+                        bbox=[],
+                    )
                 )
                 if token not in markdown:
                     markdown += f"\n\n{token}\n"
@@ -583,7 +643,7 @@ def _decode_image(value: str) -> bytes | None:
     cleaned = (value or "").strip()
     if cleaned.startswith("data:"):
         cleaned = cleaned.split(",", 1)[-1]
-    cleaned = re.sub(r"\\s+", "", cleaned)
+    cleaned = re.sub(r"\s+", "", cleaned)
     if not cleaned:
         return None
     try:
@@ -673,8 +733,6 @@ class PdfParser:
             pending.append((item, path, key))
 
         if hasattr(self.storage, "upload_files_parallel"):
-            from helpers.async_utils import run_async
-
             batch = run_async(
                 self.storage.upload_files_parallel(
                     [
@@ -708,8 +766,8 @@ class PdfParser:
 
 
 def split_parsed_sections(markdown: str) -> list[dict[str, Any]]:
-    heading_re = re.compile(r"^(#{1,3})\s+(.+)$", re.MULTILINE)
-    matches = list(heading_re.finditer(markdown))
+    """Split parsed Docling markdown into sections, handling heading-less references/appendices."""
+    matches = list(HEADING_RE.finditer(markdown))
     sections: list[dict[str, Any]] = []
     if not matches:
         ref_match = re.search(r"(?im)^(references|bibliography)\s*$", markdown)
@@ -736,8 +794,6 @@ def split_parsed_sections(markdown: str) -> list[dict[str, Any]]:
 
 
 def _split_references_tail(tail: str) -> list[dict[str, Any]]:
-    next_heading = re.search(r"(?im)^(?:attention visualizations|appendix|[A-Z][A-Za-z ].+)$", tail)
-    # Prefer a later heading-like appendix title if present.
     appendix = re.search(r"(?im)^(attention visualizations|appendix\b.*)$", tail)
     if not appendix:
         return [{"title": "References", "markdown": tail, "skip_translation": True}]

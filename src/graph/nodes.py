@@ -7,14 +7,33 @@ from typing import Any
 from langgraph.types import interrupt
 from langsmith import traceable
 
+from graph.progress import (
+    PROGRESS_AWAITING_PREREQUISITES,
+    PROGRESS_AWAITING_STYLE,
+    PROGRESS_COMPLETED,
+    PROGRESS_PARSE_DONE,
+    PROGRESS_PARSE_START,
+    PROGRESS_PREREQ_EXTRACT,
+    PROGRESS_PREREQUISITES_REVIEWED,
+    PROGRESS_RENDER_START,
+    PROGRESS_STYLE_GENERATE,
+    PROGRESS_STYLE_SELECTED,
+    PROGRESS_TRANSLATE_DONE,
+    PROGRESS_TRANSLATE_START,
+)
+from graph.state import TranslatorState
 from helpers.async_utils import run_async
 from helpers.runtime import Runtime
-from graph.state import TranslatorState
+from models.assets import record_storage_asset, save_glossary
+from models.enums import JobStatusEnum, StorageEnum
 from routes.schemes.hitl import PrerequisiteResumeRequest, StyleResumeRequest
 from routes.schemes.prerequisites import PrerequisiteItem
 from routes.schemes.styles import StyleVariant
-from models.assets import record_storage_asset, save_glossary
+from stores.llm.templates.translator import render_caption_translation
+from utils.domain_overrides import DEFAULT_QA_SOURCE_NUMBERS
 from utils.enrichment import inject_prerequisite_explanations
+from utils.markdown_sections import HEADING_RE, is_short_heading_text
+from utils.parallel import assign_prerequisites_to_sections, gather_indexed
 from utils.placeholders import (
     allowed_figure_tokens,
     repair_inline_placeholders,
@@ -23,11 +42,8 @@ from utils.placeholders import (
     unescape_llm_text,
 )
 from utils.prerequisite_filter import slugify
-from utils.parallel import assign_prerequisites_to_sections, gather_indexed
-from utils.qa_validator import QAValidator
+from utils.qa_validator import QAValidator, contains_cjk, strip_cjk
 from utils.terminology import preserve_technical_terms
-
-HEADING_RE = re.compile(r"^(#{1,3})\s+(.+)$", re.MULTILINE)
 
 
 def merge_short_heading_sections(sections: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -38,11 +54,8 @@ def merge_short_heading_sections(sections: list[dict[str, Any]]) -> list[dict[st
         if pending is not None:
             current["markdown"] = f"{pending.get('markdown') or ''}\n\n{current.get('markdown') or ''}".strip()
             pending = None
-        body_lines = [line.strip() for line in str(current.get("markdown") or "").splitlines() if line.strip()]
-        if (
-            not current.get("skip_translation")
-            and len(body_lines) <= 1
-            and (not body_lines or body_lines[0].startswith("#") or len(body_lines[0]) <= 60)
+        if not current.get("skip_translation") and is_short_heading_text(
+            str(current.get("markdown") or ""), allow_empty=True
         ):
             pending = current
             continue
@@ -56,6 +69,12 @@ def merge_short_heading_sections(sections: list[dict[str, Any]]) -> list[dict[st
 
 
 def split_sections(markdown: str) -> list[dict[str, str]]:
+    """Fallback heading splitter used when parsed sections are absent.
+
+    Unlike ``utils.pdf_parser.split_parsed_sections`` (which also splits
+    heading-less reference/appendix blocks), this only splits on ``#``–``###``
+    headings and marks ``References``/``Bibliography`` with ``skip_translation``.
+    """
     matches = list(HEADING_RE.finditer(markdown))
     if not matches:
         return [{"title": "Document", "markdown": markdown.strip()}]
@@ -102,7 +121,9 @@ def pick_representative_paragraph(markdown: str) -> str:
 @traceable(name="parse_and_extract_media", run_type="chain")
 def parse_and_extract_media(state: TranslatorState, runtime: Runtime) -> dict[str, Any]:
     job_id = state["job_id"]
-    runtime.job_store.update(job_id, status="running", stage="parse_and_extract_media", progress=0.1)
+    runtime.job_store.update(
+        job_id, status=JobStatusEnum.RUNNING, stage="parse_and_extract_media", progress=PROGRESS_PARSE_START
+    )
     pdf_bytes = runtime.storage.download(state["source_key"])
     if not pdf_bytes.startswith(b"%PDF-"):
         raise ValueError("Uploaded file is not a valid PDF")
@@ -115,7 +136,7 @@ def parse_and_extract_media(state: TranslatorState, runtime: Runtime) -> dict[st
         runtime,
         job_id,
         state["source_key"],
-        asset_kind="source_pdf",
+        asset_kind=StorageEnum.SOURCE_PDF,
         content_type="application/pdf",
     )
     if parsed.source_md_key:
@@ -123,7 +144,7 @@ def parse_and_extract_media(state: TranslatorState, runtime: Runtime) -> dict[st
             runtime,
             job_id,
             parsed.source_md_key,
-            asset_kind="source_md",
+            asset_kind=StorageEnum.SOURCE_MD,
             content_type="text/markdown; charset=utf-8",
         )
     for item in parsed.media:
@@ -131,13 +152,13 @@ def parse_and_extract_media(state: TranslatorState, runtime: Runtime) -> dict[st
             runtime,
             job_id,
             item.key,
-            asset_kind=item.kind or "figure",
+            asset_kind=item.kind or StorageEnum.FIGURE,
             content_type=item.content_type,
         )
     runtime.job_store.update(
         job_id,
         stage="parse_and_extract_media",
-        progress=0.25,
+        progress=PROGRESS_PARSE_DONE,
         source_md_key=parsed.source_md_key,
     )
     return {
@@ -150,7 +171,7 @@ def parse_and_extract_media(state: TranslatorState, runtime: Runtime) -> dict[st
         "sections": sections,
         "representative_paragraph": paragraph,
         "stage": "parse_and_extract_media",
-        "progress": 0.25,
+        "progress": PROGRESS_PARSE_DONE,
         "error": None,
     }
 
@@ -162,7 +183,10 @@ def extract_prerequisites(state: TranslatorState, runtime: Runtime) -> dict[str,
     prerequisites = cached or state.get("prerequisites")
     if not prerequisites:
         runtime.job_store.update(
-            job_id, status="running", stage="extract_prerequisites", progress=0.35
+            job_id,
+            status=JobStatusEnum.RUNNING,
+            stage="extract_prerequisites",
+            progress=PROGRESS_PREREQ_EXTRACT,
         )
         items = runtime.llm.extract_prerequisites(state.get("source_md") or "")
         prerequisites = [item.model_dump() for item in items]
@@ -176,9 +200,9 @@ def extract_prerequisites(state: TranslatorState, runtime: Runtime) -> dict[str,
     }
     runtime.job_store.update(
         job_id,
-        status="awaiting_prerequisites",
-        stage="awaiting_prerequisites",
-        progress=0.4,
+        status=JobStatusEnum.AWAITING_PREREQUISITES,
+        stage=JobStatusEnum.AWAITING_PREREQUISITES,
+        progress=PROGRESS_AWAITING_PREREQUISITES,
         hitl=payload,
     )
     decision_raw = interrupt(payload)
@@ -207,7 +231,9 @@ def extract_prerequisites(state: TranslatorState, runtime: Runtime) -> dict[str,
             ).model_dump()
         )
 
-    runtime.job_store.update(job_id, status="running", hitl=None, progress=0.5)
+    runtime.job_store.update(
+        job_id, status=JobStatusEnum.RUNNING, hitl=None, progress=PROGRESS_PREREQUISITES_REVIEWED
+    )
     return {
         "prerequisites": prerequisites,
         "known_ids": known_ids,
@@ -215,7 +241,7 @@ def extract_prerequisites(state: TranslatorState, runtime: Runtime) -> dict[str,
         "custom_unknown_terms": decision.custom_unknown_terms,
         "unknown_prerequisites": unknown_items,
         "stage": "prerequisites_reviewed",
-        "progress": 0.5,
+        "progress": PROGRESS_PREREQUISITES_REVIEWED,
     }
 
 
@@ -229,7 +255,10 @@ def generate_style_variants(state: TranslatorState, runtime: Runtime) -> dict[st
     )
     if not variants:
         runtime.job_store.update(
-            job_id, status="running", stage="generate_style_variants", progress=0.55
+            job_id,
+            status=JobStatusEnum.RUNNING,
+            stage="generate_style_variants",
+            progress=PROGRESS_STYLE_GENERATE,
         )
         if hasattr(runtime.llm, "generate_style_variants_async"):
             extraction = run_async(
@@ -253,9 +282,9 @@ def generate_style_variants(state: TranslatorState, runtime: Runtime) -> dict[st
     }
     runtime.job_store.update(
         job_id,
-        status="awaiting_style",
-        stage="awaiting_style",
-        progress=0.6,
+        status=JobStatusEnum.AWAITING_STYLE,
+        stage=JobStatusEnum.AWAITING_STYLE,
+        progress=PROGRESS_AWAITING_STYLE,
         hitl=payload,
     )
     decision_raw = interrupt(payload)
@@ -264,20 +293,24 @@ def generate_style_variants(state: TranslatorState, runtime: Runtime) -> dict[st
     if selected is None:
         raise ValueError(f"Unknown style_id: {decision.style_id}")
 
-    runtime.job_store.update(job_id, status="running", hitl=None, progress=0.65)
+    runtime.job_store.update(
+        job_id, status=JobStatusEnum.RUNNING, hitl=None, progress=PROGRESS_STYLE_SELECTED
+    )
     return {
         "style_variants": variants,
         "selected_style_id": selected["id"],
         "selected_style": selected,
         "stage": "style_selected",
-        "progress": 0.65,
+        "progress": PROGRESS_STYLE_SELECTED,
     }
 
 
 @traceable(name="translate_and_enrich", run_type="chain")
 def translate_and_enrich(state: TranslatorState, runtime: Runtime) -> dict[str, Any]:
     job_id = state["job_id"]
-    runtime.job_store.update(job_id, status="running", stage="translate_and_enrich", progress=0.7)
+    runtime.job_store.update(
+        job_id, status=JobStatusEnum.RUNNING, stage="translate_and_enrich", progress=PROGRESS_TRANSLATE_START
+    )
     style = StyleVariant.model_validate(state["selected_style"])
     unknown = [
         PrerequisiteItem.model_validate(item) for item in state.get("unknown_prerequisites") or []
@@ -345,7 +378,7 @@ def translate_and_enrich(state: TranslatorState, runtime: Runtime) -> dict[str, 
         )
     )
     explained_terms = {name for names in section_prereqs.values() for name in names}
-    runtime.job_store.update(job_id, progress=0.9, stage="translate_and_enrich")
+    runtime.job_store.update(job_id, progress=PROGRESS_TRANSLATE_DONE, stage="translate_and_enrich")
 
     translated_md = "\n\n".join(part for part in translated_sections if part).strip()
     translated_key = runtime.storage.job_key(job_id, "translated.md")
@@ -358,7 +391,7 @@ def translate_and_enrich(state: TranslatorState, runtime: Runtime) -> dict[str, 
         runtime,
         job_id,
         translated_key,
-        asset_kind="translated_md",
+        asset_kind=StorageEnum.TRANSLATED_MD,
         content_type="text/markdown; charset=utf-8",
     )
     save_glossary(runtime, job_id, glossary)
@@ -370,19 +403,21 @@ def translate_and_enrich(state: TranslatorState, runtime: Runtime) -> dict[str, 
         "prerequisite_explanations": explanations,
         "explained_terms": sorted(explained_terms),
         "stage": "translate_and_enrich",
-        "progress": 0.9,
+        "progress": PROGRESS_TRANSLATE_DONE,
     }
 
 
 @traceable(name="render_pdf_and_upload", run_type="chain")
 def render_pdf_and_upload(state: TranslatorState, runtime: Runtime) -> dict[str, Any]:
     job_id = state["job_id"]
-    runtime.job_store.update(job_id, status="running", stage="render_pdf_and_upload", progress=0.93)
+    runtime.job_store.update(
+        job_id, status=JobStatusEnum.RUNNING, stage="render_pdf_and_upload", progress=PROGRESS_RENDER_START
+    )
     qa = QAValidator().validate_and_fix(
         state.get("translated_md") or "",
         figure_manifest=state.get("figure_manifest") or [],
         table_manifest=state.get("table_manifest") or [],
-        source_numbers=["28.4", "41.8", "3.5"],
+        source_numbers=list(DEFAULT_QA_SOURCE_NUMBERS),
     )
     pdf_bytes = runtime.pdf_renderer.render(
         job_id,
@@ -398,14 +433,14 @@ def render_pdf_and_upload(state: TranslatorState, runtime: Runtime) -> dict[str,
         runtime,
         job_id,
         output_key,
-        asset_kind="output_pdf",
+        asset_kind=StorageEnum.OUTPUT_PDF,
         content_type="application/pdf",
     )
     runtime.job_store.update(
         job_id,
-        status="completed",
-        stage="completed",
-        progress=1.0,
+        status=JobStatusEnum.COMPLETED,
+        stage=JobStatusEnum.COMPLETED,
+        progress=PROGRESS_COMPLETED,
         output_key=output_key,
         hitl=None,
         error=None,
@@ -414,8 +449,8 @@ def render_pdf_and_upload(state: TranslatorState, runtime: Runtime) -> dict[str,
         "output_key": output_key,
         "translated_md": qa.markdown,
         "qa_issues": [issue.__dict__ for issue in qa.issues],
-        "stage": "completed",
-        "progress": 1.0,
+        "stage": JobStatusEnum.COMPLETED.value,
+        "progress": PROGRESS_COMPLETED,
         "error": None,
     }
 
@@ -449,25 +484,20 @@ def _translate_captions(items: list[dict[str, Any]], runtime: Runtime) -> list[d
             rest = match.group(3).strip() if match else caption
             caption_ar = f"{kind} {number}: {rest}".strip()
             if hasattr(runtime.llm, "provider"):
+                prompt = render_caption_translation(caption)
                 try:
                     caption_ar = runtime.llm.provider.generate_text(
-                        "Translate this caption into Arabic. Keep the figure/table number. "
-                        "Output ONLY Arabic text and original English technical terms. "
-                        "NEVER output Chinese or CJK characters under any circumstances. "
-                        "Return only the Arabic caption.\n" + caption,
+                        prompt,
                         quality=False,
                         temperature=runtime.settings.llm_temperature,
                     ).strip() or caption_ar
-                    if re.search(r"[\u4e00-\u9fff]", caption_ar):
+                    if contains_cjk(caption_ar):
                         caption_ar = runtime.llm.provider.generate_text(
-                            "Translate this caption into Arabic. Keep the figure/table number. "
-                            "Output ONLY Arabic text and original English technical terms. "
-                            "NEVER output Chinese or CJK characters under any circumstances. "
-                            "Return only the Arabic caption.\n" + caption,
+                            prompt,
                             quality=False,
                             temperature=0.0,
                         ).strip() or caption_ar
-                    caption_ar = re.sub(r"[\u4e00-\u9fff]", "", caption_ar)
+                    caption_ar = strip_cjk(caption_ar)
                 except Exception:
                     pass
         updated = dict(item)

@@ -1,41 +1,50 @@
-from abc import ABC, abstractmethod
-from typing import Any
+from __future__ import annotations
+
+from typing import Any, Protocol, runtime_checkable
 
 
-class StorageInterface(ABC):
+@runtime_checkable
+class StorageProtocol(Protocol):
+    """Structural contract for object-storage providers (S3/Supabase and test fakes)."""
+
     bucket: str
 
-    @abstractmethod
-    def job_key(self, job_id: str, *parts: str) -> str:
-        raise NotImplementedError
+    def job_key(self, job_id: str, *parts: str) -> str: ...
 
-    @abstractmethod
-    def upload(self, key: str, data: bytes, content_type: str = "application/octet-stream") -> str:
-        raise NotImplementedError
+    def upload(
+        self,
+        key: str,
+        data: bytes,
+        content_type: str = "application/octet-stream",
+    ) -> str: ...
 
-    @abstractmethod
-    def download(self, key: str) -> bytes:
-        raise NotImplementedError
+    def download(self, key: str) -> bytes: ...
 
-    @abstractmethod
-    def exists(self, key: str) -> bool:
-        raise NotImplementedError
+    def exists(self, key: str) -> bool: ...
 
-    @abstractmethod
     def generate_presigned_url(
         self,
         key: str,
         method: str = "get_object",
         expires_in: int | None = None,
         content_type: str | None = None,
-    ) -> str:
-        raise NotImplementedError
+    ) -> str: ...
 
-    def ping(self) -> bool:
-        return True
+    def ping(self) -> bool: ...
 
-    async def upload_files_parallel(self, items: list[dict[str, Any]], concurrency: int | None = None) -> dict[str, Any]:
-        raise NotImplementedError
+    async def upload_files_parallel(
+        self,
+        items: list[dict[str, Any]],
+        *,
+        concurrency: int | None = None,
+    ) -> dict[str, Any]: ...
 
-    async def download_files_parallel(self, keys: list[str], concurrency: int | None = None) -> dict[str, Any]:
-        raise NotImplementedError
+    async def download_files_parallel(
+        self,
+        keys: list[str],
+        *,
+        concurrency: int | None = None,
+    ) -> dict[str, Any]: ...
+
+
+StorageInterface = StorageProtocol

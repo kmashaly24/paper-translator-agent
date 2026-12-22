@@ -14,11 +14,6 @@ REQUEST_LATENCY = Histogram(
     "HTTP request latency",
     ["method", "endpoint"],
 )
-JOB_EVENTS = Counter(
-    "translator_job_events_total",
-    "Translation job lifecycle events",
-    ["event"],
-)
 READY_GAUGE = Gauge(
     "translator_ready",
     "1 when the API readiness checks pass",
@@ -37,10 +32,6 @@ class PrometheusMiddleware(BaseHTTPMiddleware):
             status=str(response.status_code),
         ).inc()
         return response
-
-
-def record_job_event(event: str) -> None:
-    JOB_EVENTS.labels(event=event).inc()
 
 
 def setup_metrics(app: FastAPI, settings=None) -> None:

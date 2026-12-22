@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import html
 import re
 from typing import Any
 
@@ -85,20 +86,16 @@ def strip_invented_image_placeholders(text: str, allowed_tokens: set[str]) -> st
     cleaned = IMAGE_PLACEHOLDER_RE.sub("", text or "")
 
     def keep_legacy(match: re.Match[str]) -> str:
-        image_id = match.group(1).upper().replace("FIG_", "FIG_")
-        token = "{{" + image_id.upper().replace("FIG_", "FIG_") + "}}"
-        # legacy fig_001 -> {{FIG_001}}
         digits = re.search(r"(\d+)", match.group(1))
-        if digits:
-            token = fig_token(int(digits.group(1)))
+        if not digits:
+            return ""
+        token = fig_token(int(digits.group(1)))
         return token if token in allowed_tokens else ""
 
     return LEGACY_FIG_RE.sub(keep_legacy, cleaned)
 
 
 def unescape_html_entities(text: str) -> str:
-    import html
-
     cleaned = text or ""
     cleaned = (
         cleaned.replace("&n;lt;", "<")

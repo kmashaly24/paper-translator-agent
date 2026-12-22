@@ -4,8 +4,9 @@ from copy import deepcopy
 from typing import Any
 
 from helpers.config import Settings
-from models.JobModel import JobAsset, JobRecord, _utcnow
 from models.BaseDataModel import SupabaseRestClient
+from models.enums import JobStatusEnum
+from models.JobModel import JobAsset, JobRecord, _utcnow
 
 
 class SupabaseJobStore:
@@ -202,8 +203,8 @@ class SupabaseJobStore:
     def _from_row(row: dict[str, Any]) -> JobRecord:
         return JobRecord(
             job_id=row["job_id"],
-            status=row.get("status") or "created",
-            stage=row.get("stage") or "created",
+            status=row.get("status") or JobStatusEnum.CREATED,
+            stage=row.get("stage") or JobStatusEnum.CREATED,
             progress=float(row.get("progress") or 0.0),
             storage_bucket=row.get("storage_bucket") or "",
             source_key=row.get("source_key") or "",

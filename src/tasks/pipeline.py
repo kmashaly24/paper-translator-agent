@@ -9,6 +9,9 @@ from pydantic import ValidationError
 
 from celery_app import celery_app
 from graph.builder import thread_config
+from graph.progress import PROGRESS_QUEUED
+from models.enums import JobStatusEnum
+from services.job_sync import sync_job
 from stores.storage.providers.S3StorageProvider import StorageError
 from tasks.runtime import get_task_store, get_worker_runtime
 
@@ -43,37 +46,18 @@ def _safe_error_message(task_name: str, exc: Exception) -> str:
     return f"Pipeline task {task_name} failed"
 
 
-def _sync_job_after_graph(runtime, job_id: str) -> dict[str, Any]:
-    snapshot = runtime.graph.get_state(thread_config(job_id))
-    values = snapshot.values or {}
-    interrupts = getattr(snapshot, "interrupts", None) or ()
-    payload = None
-    if interrupts:
-        value = getattr(interrupts[0], "value", interrupts[0])
-        payload = value if isinstance(value, dict) else {"value": value}
+def _pipeline_task(name: str):
+    return celery_app.task(
+        bind=True,
+        name=name,
+        acks_late=True,
+        reject_on_worker_lost=True,
+        max_retries=3,
+    )
 
-    if payload:
-        hitl_type = payload.get("type")
-        status = "awaiting_prerequisites" if hitl_type == "prerequisites" else "awaiting_style"
-        runtime.job_store.update(
-            job_id,
-            status=status,
-            stage=status,
-            progress=0.4 if hitl_type == "prerequisites" else 0.6,
-            hitl=payload,
-            error=None,
-        )
-    elif values.get("output_key") or values.get("stage") == "completed":
-        runtime.job_store.update(
-            job_id,
-            status="completed",
-            stage="completed",
-            progress=1.0,
-            output_key=values.get("output_key"),
-            hitl=None,
-            error=None,
-        )
-    job = runtime.job_store.get(job_id)
+
+def _sync_job_after_graph(runtime, job_id: str) -> dict[str, Any]:
+    job = sync_job(runtime, job_id, mode="worker")
     return job.to_dict() if job else {"job_id": job_id}
 
 
@@ -109,38 +93,32 @@ def _run_idempotent(task, *, job_id: str, task_name: str, idempotency_key: str, 
             raise task.retry(exc=exc, countdown=min(2**retries, 30))
         runtime.job_store.update(
             job_id,
-            status="failed",
-            stage="failed",
+            status=JobStatusEnum.FAILED,
+            stage=JobStatusEnum.FAILED,
             error=safe_error,
             hitl=None,
         )
         raise
 
 
-@celery_app.task(
-    bind=True,
-    name="pipeline.run_start_job",
-    acks_late=True,
-    reject_on_worker_lost=True,
-    max_retries=3,
-)
+@_pipeline_task("pipeline.run_start_job")
 def run_start_job(self, job_id: str, source_key: str) -> dict[str, Any]:
     def work(runtime):
         runtime.job_store.update(
             job_id,
-            status="running",
+            status=JobStatusEnum.RUNNING,
             stage="starting",
             source_key=source_key,
             error=None,
             hitl=None,
-            progress=0.05,
+            progress=PROGRESS_QUEUED,
         )
         runtime.graph.invoke(
             {
                 "job_id": job_id,
                 "source_key": source_key,
                 "stage": "starting",
-                "progress": 0.05,
+                "progress": PROGRESS_QUEUED,
             },
             thread_config(job_id),
         )
@@ -155,16 +133,12 @@ def run_start_job(self, job_id: str, source_key: str) -> dict[str, Any]:
     )
 
 
-@celery_app.task(
-    bind=True,
-    name="pipeline.run_resume_prerequisites",
-    acks_late=True,
-    reject_on_worker_lost=True,
-    max_retries=3,
-)
+@_pipeline_task("pipeline.run_resume_prerequisites")
 def run_resume_prerequisites(self, job_id: str, payload: dict[str, Any]) -> dict[str, Any]:
     def work(runtime):
-        runtime.job_store.update(job_id, status="running", stage="prerequisites_reviewed", hitl=None)
+        runtime.job_store.update(
+            job_id, status=JobStatusEnum.RUNNING, stage="prerequisites_reviewed", hitl=None
+        )
         runtime.graph.invoke(Command(resume=payload), thread_config(job_id))
         return _sync_job_after_graph(runtime, job_id)
 
@@ -177,16 +151,12 @@ def run_resume_prerequisites(self, job_id: str, payload: dict[str, Any]) -> dict
     )
 
 
-@celery_app.task(
-    bind=True,
-    name="pipeline.run_resume_style",
-    acks_late=True,
-    reject_on_worker_lost=True,
-    max_retries=3,
-)
+@_pipeline_task("pipeline.run_resume_style")
 def run_resume_style(self, job_id: str, payload: dict[str, Any]) -> dict[str, Any]:
     def work(runtime):
-        runtime.job_store.update(job_id, status="running", stage="style_selected", hitl=None)
+        runtime.job_store.update(
+            job_id, status=JobStatusEnum.RUNNING, stage="style_selected", hitl=None
+        )
         runtime.graph.invoke(Command(resume=payload), thread_config(job_id))
         return _sync_job_after_graph(runtime, job_id)
 

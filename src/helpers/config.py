@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     gemini_api_key: str = ""
     gemini_model: str = "gemini-3.5-flash-lite"
     gemini_quality_model: str = "gemini-3.8-flash"
+    # Kept for .env compatibility (runtime uses llm_max_input_tokens).
     gemini_max_input_tokens: int = 12000
     gemini_max_retries: int = 4
     gemini_max_concurrency: int = 5
@@ -52,6 +53,7 @@ class Settings(BaseSettings):
 
     metrics_enabled: bool = True
     metrics_path: str = "/metrics"
+    # Consumed by docker-compose.yml (declared here so .env stays validated).
     prometheus_port: int = 9090
     prometheus_scrape_interval: str = "15s"
     prometheus_scrape_target: str = "api:8000"

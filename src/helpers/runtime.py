@@ -4,8 +4,15 @@ from dataclasses import dataclass
 from typing import Any
 
 from helpers.config import Settings
+from helpers.protocols import (
+    JobStoreProtocol,
+    PdfParserProtocol,
+    PdfRendererProtocol,
+    TranslatorLLMProtocol,
+)
 from models.job_model_factory import build_job_store
 from stores.llm.LLMProviderFactory import LLMFactory
+from stores.storage.StorageInterface import StorageProtocol
 from controllers.ProcessController import TranslatorLLM
 from utils.pdf_parser import PdfParser
 from utils.pdf_renderer import PdfRenderer
@@ -15,22 +22,22 @@ from stores.storage.providers.S3StorageProvider import StorageClient
 @dataclass
 class Runtime:
     settings: Settings
-    job_store: Any
-    storage: Any
-    llm: Any
-    pdf_parser: Any
-    pdf_renderer: Any
+    job_store: JobStoreProtocol
+    storage: StorageProtocol
+    llm: TranslatorLLMProtocol
+    pdf_parser: PdfParserProtocol
+    pdf_renderer: PdfRendererProtocol
     graph: Any | None = None
 
 
 def build_runtime(
     settings: Settings,
     *,
-    job_store: Any | None = None,
-    storage: Any | None = None,
-    llm: Any | None = None,
-    pdf_parser: Any | None = None,
-    pdf_renderer: Any | None = None,
+    job_store: JobStoreProtocol | None = None,
+    storage: StorageProtocol | None = None,
+    llm: TranslatorLLMProtocol | None = None,
+    pdf_parser: PdfParserProtocol | None = None,
+    pdf_renderer: PdfRendererProtocol | None = None,
 ) -> Runtime:
     store = job_store or build_job_store(settings)
     storage_client = storage or StorageClient(settings)

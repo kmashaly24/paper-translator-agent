@@ -7,8 +7,11 @@ from uuid import uuid4
 from fastapi import APIRouter, HTTPException, Request
 from langsmith import traceable
 
-from helpers.runtime import Runtime
 from graph.builder import thread_config
+from graph.progress import PROGRESS_QUEUED
+from helpers.runtime import Runtime
+from models.assets import record_hitl_decision, record_storage_asset
+from models.enums import JobStatusEnum, ResponseEnum, StorageEnum
 from routes.schemes.hitl import PrerequisiteResumeRequest, StyleResumeRequest
 from routes.schemes.jobs import (
     DownloadResponse,
@@ -19,7 +22,7 @@ from routes.schemes.jobs import (
     UploadUrlResponse,
     WorkerTaskStatus,
 )
-from models.assets import record_hitl_decision, record_storage_asset
+from services.job_sync import interrupt_payload, sync_job
 from stores.storage.providers.S3StorageProvider import JOB_ID_RE, StorageError
 from tasks.pipeline import run_resume_prerequisites, run_resume_style, run_start_job
 
@@ -35,75 +38,11 @@ def _snapshot(runtime: Runtime, job_id: str):
     return runtime.graph.get_state(thread_config(job_id))
 
 
-def _interrupt_payload(snapshot: Any) -> dict[str, Any] | None:
-    interrupts = getattr(snapshot, "interrupts", None) or ()
-    if not interrupts:
-        tasks = getattr(snapshot, "tasks", None) or ()
-        for task in tasks:
-            task_interrupts = getattr(task, "interrupts", None) or ()
-            if task_interrupts:
-                interrupts = task_interrupts
-                break
-    if not interrupts:
-        return None
-    value = getattr(interrupts[0], "value", interrupts[0])
-    return value if isinstance(value, dict) else {"value": value}
-
-
-def _update_if_changed(runtime: Runtime, job: Any, **fields: Any) -> Any:
-    changed = {key: value for key, value in fields.items() if getattr(job, key, None) != value}
-    if not changed:
-        return job
-    return runtime.job_store.update(job.job_id, **changed)
-
-
-def sync_job_from_graph(runtime: Runtime, job_id: str) -> JobStateResponse:
-    job = _require_job(runtime, job_id)
-
-    snapshot = _snapshot(runtime, job_id)
-    values = snapshot.values or {}
-    payload = _interrupt_payload(snapshot)
-    if not payload and job.hitl:
-        payload = job.hitl
-
-    if payload and job.status not in {"completed", "failed"}:
-        hitl_type = payload.get("type")
-        status = "awaiting_prerequisites" if hitl_type == "prerequisites" else "awaiting_style"
-        stage = status
-        progress = 0.4 if hitl_type == "prerequisites" else 0.6
-        job = _update_if_changed(
-            runtime,
-            job,
-            status=status,
-            stage=stage,
-            progress=progress,
-            hitl=payload,
-            error=None,
-        )
-    elif values.get("output_key") or values.get("stage") == "completed":
-        job = _update_if_changed(
-            runtime,
-            job,
-            status="completed",
-            stage="completed",
-            progress=1.0,
-            output_key=values.get("output_key") or job.output_key,
-            hitl=None,
-            error=None,
-        )
-    elif job.status == "failed":
-        pass
-    elif values:
-        job = _update_if_changed(
-            runtime,
-            job,
-            status="running",
-            stage=values.get("stage") or job.stage,
-            progress=float(values.get("progress") or job.progress),
-            hitl=None,
-        )
-
-    return _job_state(job)
+def sync_job_from_graph(runtime: Runtime, job_id: str, *, job: Any | None = None) -> JobStateResponse:
+    current = job if job is not None else _require_job(runtime, job_id)
+    synced = sync_job(runtime, job_id, mode="api", job=current)
+    assert synced is not None
+    return _job_state(synced)
 
 
 def _job_state(job: Any) -> JobStateResponse:
@@ -122,10 +61,10 @@ def _job_state(job: Any) -> JobStateResponse:
 
 def _require_job(runtime: Runtime, job_id: str):
     if not JOB_ID_RE.match(job_id or ""):
-        raise HTTPException(status_code=404, detail="Job not found")
+        raise HTTPException(status_code=404, detail=ResponseEnum.JOB_NOT_FOUND)
     job = runtime.job_store.get(job_id)
     if job is None:
-        raise HTTPException(status_code=404, detail="Job not found")
+        raise HTTPException(status_code=404, detail=ResponseEnum.JOB_NOT_FOUND)
     return job
 
 
@@ -150,6 +89,14 @@ def _enqueue_or_rollback(runtime: Runtime, job_before: Any, enqueue) -> None:
         raise HTTPException(status_code=503, detail="Task queue unavailable")
 
 
+def _state_after_enqueue(runtime: Runtime, job_id: str) -> JobStateResponse:
+    if runtime.settings.celery_task_always_eager:
+        return sync_job_from_graph(runtime, job_id)
+    job = runtime.job_store.get(job_id)
+    assert job is not None
+    return _job_state(job)
+
+
 def _validate_job_key(runtime: Runtime, job_id: str, key: str) -> str:
     validator = getattr(runtime.storage, "validate_key", None)
     if validator is not None:
@@ -167,7 +114,7 @@ def _validate_job_key(runtime: Runtime, job_id: str, key: str) -> str:
 def create_upload_url(payload: UploadUrlRequest, request: Request) -> UploadUrlResponse:
     runtime = _runtime(request)
     if payload.content_type != "application/pdf":
-        raise HTTPException(status_code=400, detail="Only application/pdf uploads are supported")
+        raise HTTPException(status_code=400, detail=ResponseEnum.INVALID_UPLOAD)
 
     job_id = uuid4().hex
     key = runtime.storage.job_key(job_id, "source.pdf")
@@ -180,7 +127,7 @@ def create_upload_url(payload: UploadUrlRequest, request: Request) -> UploadUrlR
         runtime,
         job_id,
         key,
-        asset_kind="source_pdf",
+        asset_kind=StorageEnum.SOURCE_PDF,
         content_type=payload.content_type,
     )
     try:
@@ -191,7 +138,9 @@ def create_upload_url(payload: UploadUrlRequest, request: Request) -> UploadUrlR
         )
     except StorageError:
         logger.exception("Failed to generate presigned upload URL for job %s", job_id)
-        runtime.job_store.update(job_id, status="failed", error="Storage service unavailable")
+        runtime.job_store.update(
+            job_id, status=JobStatusEnum.FAILED, error="Storage service unavailable"
+        )
         raise HTTPException(status_code=502, detail="Storage service unavailable")
 
     return UploadUrlResponse(
@@ -208,7 +157,7 @@ def create_upload_url(payload: UploadUrlRequest, request: Request) -> UploadUrlR
 def start_job(job_id: str, request: Request, payload: StartJobRequest | None = None) -> JobStateResponse:
     runtime = _runtime(request)
     job = _require_job(runtime, job_id)
-    if job.status not in {"created", "failed"}:
+    if job.status not in {JobStatusEnum.CREATED, JobStatusEnum.FAILED}:
         raise HTTPException(status_code=409, detail=f"Job cannot start from status '{job.status}'")
 
     source_key = (payload.key if payload and payload.key else None) or job.source_key
@@ -229,7 +178,7 @@ def start_job(job_id: str, request: Request, payload: StartJobRequest | None = N
     if size is not None and size > runtime.settings.storage_max_upload_bytes:
         raise HTTPException(status_code=400, detail="Source PDF exceeds maximum allowed upload size")
 
-    if job.status == "failed":
+    if job.status == JobStatusEnum.FAILED:
         task_store = getattr(request.app.state, "task_store", None)
         resetter = getattr(task_store, "reset_for_job", None)
         if resetter is not None:
@@ -237,33 +186,29 @@ def start_job(job_id: str, request: Request, payload: StartJobRequest | None = N
 
     runtime.job_store.update(
         job_id,
-        status="queued",
-        stage="queued",
+        status=JobStatusEnum.QUEUED,
+        stage=JobStatusEnum.QUEUED,
         source_key=source_key,
         error=None,
         hitl=None,
-        progress=0.05,
+        progress=PROGRESS_QUEUED,
     )
     _enqueue_or_rollback(runtime, job, lambda: run_start_job.delay(job_id, source_key))
-    if runtime.settings.celery_task_always_eager:
-        return sync_job_from_graph(runtime, job_id)
-    job = runtime.job_store.get(job_id)
-    assert job is not None
-    return _job_state(job)
+    return _state_after_enqueue(runtime, job_id)
 
 
 @router.get("/{job_id}/state", response_model=JobStateResponse)
 def get_job_state(job_id: str, request: Request) -> JobStateResponse:
     runtime = _runtime(request)
-    _require_job(runtime, job_id)
-    return sync_job_from_graph(runtime, job_id)
+    job = _require_job(runtime, job_id)
+    return sync_job_from_graph(runtime, job_id, job=job)
 
 
 @router.get("/{job_id}/status", response_model=JobStatusResponse)
 def get_job_status(job_id: str, request: Request) -> JobStatusResponse:
     runtime = _runtime(request)
-    _require_job(runtime, job_id)
-    state = sync_job_from_graph(runtime, job_id)
+    job = _require_job(runtime, job_id)
+    state = sync_job_from_graph(runtime, job_id, job=job)
     task_store = getattr(request.app.state, "task_store", None)
     tasks = task_store.list_for_job(job_id) if task_store is not None else []
     return JobStatusResponse(
@@ -291,18 +236,22 @@ def resume_prerequisites(
 ) -> JobStateResponse:
     runtime = _runtime(request)
     job = _require_job(runtime, job_id)
-    hitl = job.hitl or _interrupt_payload(_snapshot(runtime, job_id))
-    if job.status != "awaiting_prerequisites" or not hitl or hitl.get("type") != "prerequisites":
+    hitl = job.hitl or interrupt_payload(_snapshot(runtime, job_id))
+    if (
+        job.status != JobStatusEnum.AWAITING_PREREQUISITES
+        or not hitl
+        or hitl.get("type") != "prerequisites"
+    ):
         raise HTTPException(status_code=409, detail="Job is not waiting for prerequisite review")
 
     record_hitl_decision(runtime, job_id, "prerequisites", payload.model_dump())
-    runtime.job_store.update(job_id, status="queued", stage="prerequisites_reviewed", hitl=None)
-    _enqueue_or_rollback(runtime, job, lambda: run_resume_prerequisites.delay(job_id, payload.model_dump()))
-    if runtime.settings.celery_task_always_eager:
-        return sync_job_from_graph(runtime, job_id)
-    job = runtime.job_store.get(job_id)
-    assert job is not None
-    return _job_state(job)
+    runtime.job_store.update(
+        job_id, status=JobStatusEnum.QUEUED, stage="prerequisites_reviewed", hitl=None
+    )
+    _enqueue_or_rollback(
+        runtime, job, lambda: run_resume_prerequisites.delay(job_id, payload.model_dump())
+    )
+    return _state_after_enqueue(runtime, job_id)
 
 
 @router.post("/{job_id}/resume/style", response_model=JobStateResponse)
@@ -310,8 +259,8 @@ def resume_prerequisites(
 def resume_style(job_id: str, payload: StyleResumeRequest, request: Request) -> JobStateResponse:
     runtime = _runtime(request)
     job = _require_job(runtime, job_id)
-    hitl = job.hitl or _interrupt_payload(_snapshot(runtime, job_id))
-    if job.status != "awaiting_style" or not hitl or hitl.get("type") != "style":
+    hitl = job.hitl or interrupt_payload(_snapshot(runtime, job_id))
+    if job.status != JobStatusEnum.AWAITING_STYLE or not hitl or hitl.get("type") != "style":
         raise HTTPException(status_code=409, detail="Job is not waiting for style selection")
 
     valid_ids = {item["id"] for item in hitl.get("variants") or []}
@@ -319,22 +268,18 @@ def resume_style(job_id: str, payload: StyleResumeRequest, request: Request) -> 
         raise HTTPException(status_code=400, detail="Unknown style_id")
 
     record_hitl_decision(runtime, job_id, "style", payload.model_dump())
-    runtime.job_store.update(job_id, status="queued", stage="style_selected", hitl=None)
+    runtime.job_store.update(job_id, status=JobStatusEnum.QUEUED, stage="style_selected", hitl=None)
     _enqueue_or_rollback(runtime, job, lambda: run_resume_style.delay(job_id, payload.model_dump()))
-    if runtime.settings.celery_task_always_eager:
-        return sync_job_from_graph(runtime, job_id)
-    job = runtime.job_store.get(job_id)
-    assert job is not None
-    return _job_state(job)
+    return _state_after_enqueue(runtime, job_id)
 
 
 @router.get("/{job_id}/download", response_model=DownloadResponse)
 def download_result(job_id: str, request: Request) -> DownloadResponse:
     runtime = _runtime(request)
     job = _require_job(runtime, job_id)
-    state = sync_job_from_graph(runtime, job_id)
-    if state.status != "completed" or not state.output_key:
-        raise HTTPException(status_code=409, detail="Translated PDF is not ready")
+    state = sync_job_from_graph(runtime, job_id, job=job)
+    if state.status != JobStatusEnum.COMPLETED or not state.output_key:
+        raise HTTPException(status_code=409, detail=ResponseEnum.JOB_NOT_READY)
     try:
         url = runtime.storage.generate_presigned_url(state.output_key, method="get_object")
     except StorageError:

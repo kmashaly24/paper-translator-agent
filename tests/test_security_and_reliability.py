@@ -382,8 +382,7 @@ def test_b02_failed_job_can_be_restarted_without_being_skipped(client, fake_stor
 
 def test_r07_llm_providers_do_not_retry_non_retryable_errors(monkeypatch: pytest.MonkeyPatch) -> None:
     sleeps: list[float] = []
-    monkeypatch.setattr("stores.llm.providers.GeminiProvider.time.sleep", sleeps.append)
-    monkeypatch.setattr("stores.llm.providers.OpenAIProvider.time.sleep", sleeps.append)
+    monkeypatch.setattr("helpers.retry.time.sleep", sleeps.append)
 
     class AuthError(Exception):
         status_code = 401

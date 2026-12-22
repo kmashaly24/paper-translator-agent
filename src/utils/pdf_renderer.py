@@ -11,22 +11,18 @@ from uuid import uuid4
 import markdown as markdown_lib
 import nh3
 
+from helpers.async_utils import run_async
 from helpers.config import Settings
-from utils.enrichment import PREREQ_BLOCK_RE
-from utils.placeholders import PLACEHOLDER_RE
 from stores.storage.providers.S3StorageProvider import StorageClient
+from utils.domain_overrides import PAPER_SPECIFIC_BIDI_PATTERNS
+from utils.enrichment import PREREQ_BLOCK_RE
+from utils.placeholders import (
+    PLACEHOLDER_RE,
+    repair_inline_placeholders,
+    unescape_html_entities,
+)
 from utils.temp_cleanup import cleanup_temp_dir
 
-LTR_RUN_RE = re.compile(
-    r"("
-    r"https?://[^\s<]+|"
-    r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}|"
-    r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|"
-    r"\d+(?:\.\d+)+|"
-    r"[A-Za-z*][A-Za-z0-9@._:/\-+=%*]*"
-    r"(?:\s+[A-Za-z0-9@._:/\-+=%*]+)*"
-    r")"
-)
 REFERENCES_HEADING_RE = re.compile(
     r"(^|\n)(#{1,3}\s*)?(المراجع\s*\(References\)|References|Bibliography)\s*$",
     re.IGNORECASE | re.MULTILINE,
@@ -146,6 +142,38 @@ class PdfRenderer:
         finally:
             cleanup_temp_dir(work_dir, Path(self.settings.temp_dir))
 
+    def _resolve_local_asset(
+        self,
+        key: str,
+        fallback_name: str,
+        work_dir: Path,
+        local_assets: dict[str, Path] | None,
+    ) -> Path:
+        cached = (local_assets or {}).get(key)
+        if cached is not None:
+            return cached
+        local_path = work_dir / fallback_name
+        local_path.write_bytes(self.storage.download(key))
+        return local_path
+
+    def _render_figure_html(
+        self,
+        *,
+        key: str,
+        fallback_name: str,
+        token: str,
+        css_class: str,
+        caption_html: str,
+        work_dir: Path,
+        local_assets: dict[str, Path] | None,
+    ) -> str:
+        local_path = self._resolve_local_asset(key, fallback_name, work_dir, local_assets)
+        return (
+            f'\n<figure class="{css_class}">'
+            f'<img src="{local_path.resolve().as_uri()}" alt="{html.escape(token)}" />'
+            f"{caption_html}</figure>\n"
+        )
+
     def _reinject_assets(
         self,
         markdown_text: str,
@@ -169,15 +197,16 @@ class PdfRenderer:
                 key = item.get("key")
                 if not key:
                     return ""
-                local_path = (local_assets or {}).get(key) or (work_dir / f"{item.get('image_id') or token}.png")
-                if key not in (local_assets or {}):
-                    local_path.write_bytes(self.storage.download(key))
                 caption = html.escape(item.get("caption_ar") or item.get("caption") or "")
                 caption_html = f"<figcaption>{caption}</figcaption>" if caption else ""
-                return (
-                    f'\n<figure class="paper-figure">'
-                    f'<img src="{local_path.resolve().as_uri()}" alt="{html.escape(token)}" />'
-                    f"{caption_html}</figure>\n"
+                return self._render_figure_html(
+                    key=key,
+                    fallback_name=f"{item.get('image_id') or token}.png",
+                    token=token,
+                    css_class="paper-figure",
+                    caption_html=caption_html,
+                    work_dir=work_dir,
+                    local_assets=local_assets,
                 )
             if kind == "TABLE":
                 item = tables.get(token) or media_by_placeholder.get(token) or {}
@@ -189,33 +218,31 @@ class PdfRenderer:
                     return f'\n<figure class="paper-figure paper-table">{table_html}{caption_html}</figure>\n'
                 if not key:
                     return ""
-                local_path = (local_assets or {}).get(key) or (
-                    work_dir / f"{item.get('table_id') or item.get('image_id') or token}.png"
-                )
-                if key not in (local_assets or {}):
-                    local_path.write_bytes(self.storage.download(key))
-                return (
-                    f'\n<figure class="paper-figure paper-table">'
-                    f'<img src="{local_path.resolve().as_uri()}" alt="{html.escape(token)}" />'
-                    f"{caption_html}</figure>\n"
+                return self._render_figure_html(
+                    key=key,
+                    fallback_name=f"{item.get('table_id') or item.get('image_id') or token}.png",
+                    token=token,
+                    css_class="paper-figure paper-table",
+                    caption_html=caption_html,
+                    work_dir=work_dir,
+                    local_assets=local_assets,
                 )
             item = maths.get(token) or {}
             key = item.get("key")
             if key:
-                local_path = (local_assets or {}).get(key) or (work_dir / f"{item.get('math_id') or token}.png")
-                if key not in (local_assets or {}):
-                    local_path.write_bytes(self.storage.download(key))
-                return (
-                    f'\n<figure class="paper-math">'
-                    f'<img src="{local_path.resolve().as_uri()}" alt="{html.escape(token)}" />'
-                    f"</figure>\n"
+                return self._render_figure_html(
+                    key=key,
+                    fallback_name=f"{item.get('math_id') or token}.png",
+                    token=token,
+                    css_class="paper-math",
+                    caption_html="",
+                    work_dir=work_dir,
+                    local_assets=local_assets,
                 )
             latex = html.unescape(item.get("latex") or token).replace("\\$", "$")
             css = "math-display" if item.get("display", True) else "math-inline"
             tag = "div" if css == "math-display" else "span"
             return f'<{tag} class="{css}" dir="ltr">{html.escape(latex)}</{tag}>'
-
-        from utils.placeholders import repair_inline_placeholders
 
         standalone_only = repair_inline_placeholders(markdown_text or "")
         return PLACEHOLDER_RE.sub(replace, standalone_only)
@@ -237,8 +264,6 @@ class PdfRenderer:
             return {}
         local_assets: dict[str, Path] = {}
         if hasattr(self.storage, "download_files_parallel"):
-            from helpers.async_utils import run_async
-
             batch = run_async(self.storage.download_files_parallel(keys))
             for item in batch.get("succeeded") or []:
                 key = item["key"]
@@ -457,8 +482,6 @@ class PdfRenderer:
 
 
 def unescape_markup(text: str) -> str:
-    from utils.placeholders import unescape_html_entities
-
     return unescape_html_entities(text or "")
 
 
@@ -495,8 +518,7 @@ def wrap_bidi_html(html_text: str) -> str:
     patterns = [
         re.compile(r"https?://[^\s<]+"),
         re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}"),
-        re.compile(r"\bWMT\s*2014\b", re.IGNORECASE),
-        re.compile(r"\b(?:tensor2tensor|ConvS2S|ByteNet|GPUs?)\b", re.IGNORECASE),
+        *PAPER_SPECIFIC_BIDI_PATTERNS,
         re.compile(r"[A-Za-z][A-Za-z0-9._\-]*\d+[A-Za-z0-9._\-]*"),
         re.compile(r"\d+[A-Za-z]+"),
         re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?"),

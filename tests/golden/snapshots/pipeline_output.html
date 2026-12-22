@@ -112,6 +112,10 @@
 <p>[<bdi dir="ltr">ar</bdi>] <bdi dir="ltr">The dominant sequence transduction models are based on complex recurrent networks. Our model achieves</bdi> <bdi dir="ltr">28.4</bdi> <bdi dir="ltr">BLEU</bdi> <bdi dir="ltr">on the</bdi> <bdi dir="ltr">WMT 2014</bdi> <bdi dir="ltr">English-to-German task and</bdi> <bdi dir="ltr">41.8</bdi> <bdi dir="ltr">on English-to-French after</bdi> <bdi dir="ltr">3.5</bdi> <bdi dir="ltr">days</bdi>, <bdi dir="ltr">with dropout</bdi> <span class="math-inline" dir="ltr">1.0 · 10^-2</span>.</p>
 <h2>[<bdi dir="ltr">ar</bdi>] 1 <bdi dir="ltr">Introduction</bdi></h2>
 <p>[<bdi dir="ltr">ar</bdi>] <bdi dir="ltr">Recurrent neural networks</bdi>, <bdi dir="ltr">long short-term memory</bdi> [13] <bdi dir="ltr">and gated recurrent</bdi> [7] <bdi dir="ltr">neural networks in particular</bdi>, <bdi dir="ltr">have been firmly established as state of the art approaches in sequence modeling and transduction problems such as language modeling and machine translation</bdi> [35, 2, 5]. <bdi dir="ltr">We train a</bdi> <bdi dir="ltr">GRU</bdi> <bdi dir="ltr">encoder with</bdi> <bdi dir="ltr">InfoNCE</bdi> <bdi dir="ltr">Loss.</bdi></p>
+<div class="prereq-callout"><strong><bdi dir="ltr">d_k</bdi></strong><div>شرح <bdi dir="ltr">d_k</bdi> المبسط.</div></div>
+
+<div class="prereq-callout"><strong><bdi dir="ltr">RMSNorm</bdi></strong><div>شرح <bdi dir="ltr">RMSNorm</bdi> المبسط.</div></div>
+
 <div class="prereq-callout"><strong><bdi dir="ltr">InfoNCE</bdi> <bdi dir="ltr">Loss</bdi></strong><div>هذا المصطلح ضروري لفهم هذا الموضع من الورقة: <bdi dir="ltr">Training objective.</bdi> (<bdi dir="ltr">InfoNCE</bdi> <bdi dir="ltr">Loss</bdi>)</div></div>
 
 <p>[<bdi dir="ltr">ar</bdi>] <bdi dir="ltr">Recurrent models typically factor computation along the symbol positions of the input and output sequences. Aligning the positions to steps in computation time</bdi>, <bdi dir="ltr">they generate a sequence of hidden states ht</bdi>, <bdi dir="ltr">as a function of the previous hidden state</bdi> <bdi dir="ltr">ht-1</bdi> <bdi dir="ltr">and the input for position t. This inherently sequential nature precludes parallelization.</bdi></p>

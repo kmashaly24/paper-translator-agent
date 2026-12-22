@@ -297,18 +297,26 @@ class TranslatorLLM:
                 quality=True,
                 temperature=self.settings.llm_temperature,
             )
+            raw_explained = {
+                item.term.strip().lower(): unescape_llm_text(item.explanation_ar)
+                for item in result.items
+                if item.term and item.explanation_ar
+            }
             explained = {
                 item.term: unescape_llm_text(item.explanation_ar)
                 for item in result.items
                 if item.term and item.explanation_ar
             }
         except Exception:
+            raw_explained = {}
             explained = {}
 
         for item in unknown_prerequisites:
-            explained.setdefault(
-                item.name, arabic_fallback_explanation(item.name, item.why_needed)
-            )
+            if item.name not in explained:
+                matched = raw_explained.get(item.name.strip().lower())
+                explained[item.name] = matched or arabic_fallback_explanation(
+                    item.name, item.why_needed
+                )
         return explained
 
     def _translate_chunk(self, prompt: str) -> GeminiTranslationChunk:

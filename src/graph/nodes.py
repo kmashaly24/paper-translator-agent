@@ -30,7 +30,7 @@ from routes.schemes.hitl import PrerequisiteResumeRequest, StyleResumeRequest
 from routes.schemes.prerequisites import PrerequisiteCategory, PrerequisiteItem
 from routes.schemes.styles import StyleVariant
 from stores.llm.templates.translator import render_caption_translation
-from utils.enrichment import inject_prerequisite_explanations
+from utils.enrichment import inject_prerequisite_explanations, normalize_term
 from utils.markdown_sections import HEADING_RE, is_short_heading_text
 from utils.parallel import assign_prerequisites_to_sections, gather_indexed
 from utils.placeholders import (
@@ -334,11 +334,26 @@ def translate_and_enrich(state: TranslatorState, runtime: Runtime) -> dict[str, 
         glossary = {**frozen, **glossary} if glossary else frozen
     glossary = dict(glossary)
 
-    async def translate_one(index: int, section: dict[str, Any]) -> str:
+    glossary_lower = {
+        k.strip().lower(): v.strip() for k, v in glossary.items() if k and v
+    }
+
+    def _aliases_for_term(name: str) -> list[str]:
+        aliases: list[str] = []
+        direct = glossary.get(name) or glossary_lower.get(name.strip().lower())
+        if direct:
+            aliases.append(direct)
+        base = re.sub(r"\s*\([^)]*\)\s*", " ", name).strip().lower()
+        if base and base in glossary_lower and glossary_lower[base] not in aliases:
+            aliases.append(glossary_lower[base])
+        return aliases
+
+    async def translate_one(index: int, section: dict[str, Any]) -> tuple[str, set[str]]:
         source_md = section.get("markdown") or ""
         if section.get("skip_translation"):
-            return _references_block(source_md)
-        assigned_names = set(section_prereqs.get(index) or [])
+            return _references_block(source_md), set()
+        assigned_list = list(section_prereqs.get(index) or [])
+        assigned_names = set(assigned_list)
         assigned_items = [item for item in unknown if item.name in assigned_names]
         if hasattr(runtime.llm, "translate_section_async"):
             result = await runtime.llm.translate_section_async(
@@ -364,20 +379,55 @@ def translate_and_enrich(state: TranslatorState, runtime: Runtime) -> dict[str, 
         translated = restore_missing_placeholders(source_md, translated)
         translated = _keep_source_heading(source_md, translated)
         section_explanations = {
-            name: explanations[name] for name in assigned_names if name in explanations
+            name: explanations[name] for name in assigned_list if name in explanations
         }
-        translated, _ = inject_prerequisite_explanations(translated, section_explanations)
-        return translated
+        section_aliases = {name: _aliases_for_term(name) for name in section_explanations}
+        translated, injected_keys = inject_prerequisite_explanations(
+            translated,
+            section_explanations,
+            aliases=section_aliases,
+            fallback_insert=True,
+        )
+        injected_names = {
+            name for name in section_explanations if normalize_term(name) in injected_keys
+        }
+        return translated, injected_names
 
     def _make_translate_job(idx: int, sec: dict[str, Any]):
         return lambda: translate_one(idx, sec)
 
-    translated_sections = run_async(
+    section_results = run_async(
         gather_indexed(
             [(index, _make_translate_job(index, section)) for index, section in enumerate(sections)]
         )
     )
-    explained_terms = {name for names in section_prereqs.values() for name in names}
+    translated_sections = [part for part, _ in section_results]
+    explained_terms: set[str] = set()
+    for _, injected in section_results:
+        explained_terms.update(injected)
+
+    # Safety net: guarantee every unknown prerequisite is injected once even if its target section was empty.
+    missing_explanations = {
+        item.name: explanations[item.name]
+        for item in unknown
+        if item.name in explanations and item.name not in explained_terms
+    }
+    if missing_explanations:
+        target_idx = next(
+            (i for i, sec in enumerate(sections) if not sec.get("skip_translation") and translated_sections[i]),
+            0 if translated_sections else -1,
+        )
+        if target_idx >= 0:
+            missing_aliases = {name: _aliases_for_term(name) for name in missing_explanations}
+            updated, _ = inject_prerequisite_explanations(
+                translated_sections[target_idx],
+                missing_explanations,
+                aliases=missing_aliases,
+                fallback_insert=True,
+            )
+            translated_sections[target_idx] = updated
+            explained_terms.update(missing_explanations.keys())
+
     runtime.job_store.update(job_id, progress=PROGRESS_TRANSLATE_DONE, stage="translate_and_enrich")
 
     translated_md = "\n\n".join(part for part in translated_sections if part).strip()

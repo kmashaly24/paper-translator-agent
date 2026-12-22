@@ -687,3 +687,127 @@ def test_fix12_sanitized_html_preserves_bdi_dir_ltr_for_cross_references(tmp_pat
         wrap_bidi_html("<p>انظر Figure 1 و Table 2 و Section 22.</p>"),
         work_dir=tmp_path,
     )
+
+
+# --- 13. Non-empty unknown_prerequisites are each injected once and survive nh3 sanitization ---
+
+
+def test_fix13_unknown_prerequisites_always_injected_once_and_survive_nh3(tmp_path: Path) -> None:
+    from controllers.ProcessController import TranslationChunkResult
+    from graph.nodes import translate_and_enrich
+    from helpers.runtime import build_runtime
+    from models.JobModel import JobStore
+    from routes.schemes.prerequisites import PrerequisiteCategory, PrerequisiteItem
+    from routes.schemes.styles import StyleVariant
+    from utils.qa_validator import QAValidator
+
+    class _ArabicOnlyTranslatorLLM:
+        async def build_frozen_glossary_async(self, markdown: str, prereq_terms: list[str]) -> dict[str, str]:
+            return {"Residual Connection": "الاتصال المتبقي"}
+
+        def explain_unknown_prerequisites(self, items: list[PrerequisiteItem]) -> dict[str, str]:
+            return {
+                "Residual Connection": "اتصال يضيف مدخل الطبقة مباشرة إلى مخرجها (Residual Connection).",
+                "Sinusoidal Positional Encoding": "ترميز يضيف معلومات الموضع باستخدام الجيب وجيب التمام (Sinusoidal Positional Encoding).",
+                "rouge": "مقياس لتقييم التلخيص والترجمة عبر تطابق الوحدات النصية (rouge).",
+            }
+
+        async def translate_section_async(
+            self,
+            section_markdown: str,
+            *,
+            style: StyleVariant,
+            glossary: dict[str, str],
+            unknown_prerequisites: list[PrerequisiteItem],
+            target_language: str,
+        ) -> TranslationChunkResult:
+            # Translate everything into Arabic without echoing English prerequisite terms verbatim!
+            if "1 Introduction" in section_markdown:
+                md = "## 1 المقدمة\n\nتعتمد الشبكات العميقة على الاتصال المتبقي لتسهيل التدريب.\n"
+            elif "2 Positional" in section_markdown:
+                md = "## 2 التضمين الموضعي\n\nنضيف إشارات دورية لتمييز ترتيب الكلمات في التسلسل.\n"
+            else:
+                md = "# عنوان الورقة\n\nالمؤلفون\n"
+            return TranslationChunkResult(translated_markdown=md, glossary=glossary)
+
+    settings = _settings(tmp_path)
+    storage = FakeStorage()
+    job_store = JobStore()
+    job_store.create("job_prereq", "jobs/job_prereq/source.pdf", "paper-translator")
+    runtime = build_runtime(
+        settings,
+        job_store=job_store,
+        storage=storage,
+        llm=_ArabicOnlyTranslatorLLM(),  # type: ignore[arg-type]
+    )
+
+    unknown_items = [
+        PrerequisiteItem(
+            id="residual_connection",
+            name="Residual Connection",
+            category=PrerequisiteCategory.architecture,
+            evidence_quote="residual connection around each sub-layer",
+            why_needed="Stabilizes deep gradient flow.",
+        ).model_dump(),
+        PrerequisiteItem(
+            id="positional_encoding",
+            name="Sinusoidal Positional Encoding",
+            category=PrerequisiteCategory.domain_technique,
+            evidence_quote="sine and cosine functions of different frequencies",
+            why_needed="Injects sequence order.",
+        ).model_dump(),
+        PrerequisiteItem(
+            id="custom_rouge",
+            name="rouge",
+            category=PrerequisiteCategory.domain_technique,
+            evidence_quote="rouge",
+            why_needed="Custom unknown term.",
+        ).model_dump(),
+    ]
+
+    state: dict[str, Any] = {
+        "job_id": "job_prereq",
+        "source_md": "# Paper Title\n\n## 1 Introduction\n\nWe use a residual connection around each sub-layer.\n\n## 2 Positional\n\nWe use sine and cosine functions of different frequencies.\n",
+        "sections": [
+            {"title": "Paper Title", "markdown": "# Paper Title\n\nAuthors", "skip_translation": False},
+            {
+                "title": "1 Introduction",
+                "markdown": "## 1 Introduction\n\nWe use a residual connection around each sub-layer.",
+                "skip_translation": False,
+            },
+            {
+                "title": "2 Positional",
+                "markdown": "## 2 Positional\n\nWe use sine and cosine functions of different frequencies.",
+                "skip_translation": False,
+            },
+        ],
+        "selected_style": {
+            "id": "academic_accurate",
+            "name": "Academic accurate",
+            "description": "Faithful academic Arabic.",
+            "translated_paragraph": "مثال أكاديمي.",
+        },
+        "unknown_prerequisites": unknown_items,
+    }
+
+    result = translate_and_enrich(state, runtime)  # type: ignore[arg-type]
+    translated_md = result["translated_md"]
+    assert result["explained_terms"] == [
+        "Residual Connection",
+        "Sinusoidal Positional Encoding",
+        "rouge",
+    ]
+    for term in ("Residual Connection", "Sinusoidal Positional Encoding", "rouge"):
+        assert translated_md.count(f":::prereq[{term}]") == 1, f"Expected {term} once in:\n{translated_md}"
+
+    # Verify QAValidator keeps all 3 distinct callouts and PdfRenderer + nh3 preserve them in final HTML.
+    qa = QAValidator().validate_and_fix(translated_md)
+    for term in ("Residual Connection", "Sinusoidal Positional Encoding", "rouge"):
+        assert qa.markdown.count(f":::prereq[{term}]") == 1
+
+    renderer = PdfRenderer(settings, storage)
+    final_html = renderer._to_html(qa.markdown, work_dir=tmp_path)
+    assert final_html.count('class="prereq-callout"') == 3
+    assert "Residual Connection" in final_html
+    assert "Sinusoidal Positional Encoding" in final_html
+    assert "rouge" in final_html

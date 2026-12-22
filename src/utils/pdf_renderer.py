@@ -50,6 +50,7 @@ ALLOWED_HTML_ATTRIBUTES = {
 }
 
 _REAL_HTML_TAG_RE = re.compile(r"(</?[A-Za-z][A-Za-z0-9]*(?:\s[^<>]*)?/?>)")
+_HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
 _HTML_TOKEN_OR_ENTITY_RE = re.compile(
     r"(<[^>]+>|&(?:[A-Za-z][A-Za-z0-9]+|#\d+|#x[0-9A-Fa-f]+);)"
 )
@@ -427,7 +428,8 @@ class PdfRenderer:
         return local_assets
 
     def _to_html(self, markdown_text: str, *, work_dir: Path | None = None) -> str:
-        with_callouts = self._render_prereq_blocks(markdown_text)
+        cleaned_md = _HTML_COMMENT_RE.sub("", repair_wrapped_urls(markdown_text or ""))
+        with_callouts = self._render_prereq_blocks(cleaned_md)
         body_md, references_md = self._split_references(with_callouts)
         body_html = markdown_lib.markdown(
             escape_comparisons(unescape_markup(body_md)),
@@ -694,7 +696,8 @@ def unescape_markup(text: str) -> str:
 
 def escape_comparisons(text: str) -> str:
     """Keep k < n from being parsed as HTML while preserving real HTML tags."""
-    parts = _REAL_HTML_TAG_RE.split(text or "")
+    without_comments = _HTML_COMMENT_RE.sub("", text or "")
+    parts = _REAL_HTML_TAG_RE.split(without_comments)
     escaped: list[str] = []
     for part in parts:
         if _REAL_HTML_TAG_RE.fullmatch(part):
@@ -719,25 +722,44 @@ def split_references_and_appendix(references_md: str) -> tuple[str, str]:
     return text[:split_at].rstrip(), text[split_at:].strip()
 
 
+_WRAPPED_URL_RE = re.compile(
+    r"(https?://[^\s<>()\"'\]]+[/?&=#_\-])\s+"
+    r"(?=[A-Za-z0-9._~:/?#\[\]@!$&'*+,;=%-]*[/_\-=?&#\d])"
+    r"([A-Za-z0-9][A-Za-z0-9._~:/?#\[\]@!$&'*+,;=%-]*(?<![.,;:!?]))"
+)
 _URL_RE = re.compile(r"https?://[^\s<>()\"'\]]+(?<![.,;:!?])")
 _CROSS_REF_RE = re.compile(
-    r"\b(?:Figures?|Figs?\.|Tables?|Tabs?\.|Sections?|Secs?\.|Equations?|Eqs?\.|"
+    r"(?<![A-Za-z])(?:Figures?|Figs?\.|Tables?|Tabs?\.|Sections?|Secs?\.|Equations?|Eqs?\.|"
     r"Appendices|Appendix|Algorithms?|Alg\.|Theorems?|Lemmas?|Chapters?|Ch\.)\s+"
     r"[A-Za-z0-9]+(?:\.[A-Za-z0-9]+)*",
     re.IGNORECASE,
 )
 
+
+def repair_wrapped_urls(text: str) -> str:
+    """Rejoin URLs broken by PDF line-wrap whitespace after a delimiter such as '/'."""
+    cleaned = text or ""
+    for _ in range(3):
+        updated = _WRAPPED_URL_RE.sub(r"\1\2", cleaned)
+        if updated == cleaned:
+            break
+        cleaned = updated
+    return cleaned
+
+
 _BIDI_PATTERNS: tuple[re.Pattern[str], ...] = (
     _URL_RE,
     re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}"),
     _CROSS_REF_RE,
+    re.compile(r"(?<![A-Za-z])[A-Za-z][A-Za-z0-9_]*\([A-Za-z0-9_.,+\-*/^·×\s()=]+\)"),
+    re.compile(r"(?<![A-Za-z/])[A-Za-z][A-Za-z0-9_/]*\s*=\s*[0-9][A-Za-z0-9._\-^]*(?<![.])"),
     re.compile(r"\b[A-Z]{2,}[A-Za-z0-9\-]*\s+\d{2,4}\b"),
     re.compile(r"[A-Za-z][A-Za-z0-9._\-]*\d+[A-Za-z0-9._\-]*"),
     re.compile(r"\b(?:[A-Z]+[a-z]+[A-Z][A-Za-z0-9]*|[A-Z]{2,}s?)\b"),
     re.compile(r"\d+[A-Za-z]+"),
     re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?"),
     re.compile(r"\d+(?:\.\d+)+"),
-    re.compile(r"[A-Za-z*][A-Za-z0-9._\-]*(?:\s+[A-Za-z0-9][A-Za-z0-9._\-]*)*"),
+    re.compile(r"[A-Za-z*][A-Za-z0-9._\-/]*(?:\s+[A-Za-z0-9][A-Za-z0-9._\-/]*)*"),
 )
 
 
@@ -752,7 +774,7 @@ def wrap_bidi_html(html_text: str) -> str:
             placeholders[key] = f'<bdi dir="ltr">{match.group(0)}</bdi>'
             return key
 
-        wrapped = segment
+        wrapped = repair_wrapped_urls(segment)
         for pattern in _BIDI_PATTERNS:
             wrapped = pattern.sub(stash, wrapped)
         for key, value in placeholders.items():

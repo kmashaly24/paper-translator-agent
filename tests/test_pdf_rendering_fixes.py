@@ -10,13 +10,19 @@ from playwright.sync_api import sync_playwright
 
 from helpers.config import Settings
 from tests.fakes import FakeStorage
-from utils.pdf_parser import normalize_remote_parse, number_reference_entries
+from utils.pdf_parser import (
+    PdfParser,
+    is_complex_table_html,
+    normalize_remote_parse,
+    number_reference_entries,
+)
 from utils.pdf_renderer import (
     PdfRenderer,
     _collapse_repeated_table_spans,
     _is_allowed_browser_url,
     escape_comparisons,
     normalize_latex_for_katex,
+    repair_wrapped_urls,
     sanitize_rendered_html,
     wrap_bidi_html,
 )
@@ -305,3 +311,232 @@ def test_fix6_bidi_isolates_cross_references_urls_and_prevents_wwmt() -> None:
     )
     assert "WMT 2014" in repaired
     assert "WWMT" not in repaired
+
+
+# --- 7. End-to-end PDF fallback for raster+vector figures, wrapped URLs, BiDi x-order, and complex tables ---
+
+
+def _build_synthetic_academic_pdf() -> bytes:
+    """Create a generic 3-page PDF with 1 raster figure, 1 vector diagram, and 1 bordered table."""
+    import pymupdf
+
+    doc = pymupdf.open()
+    # Page 1: raster figure
+    p1 = doc.new_page(width=595, height=842)
+    p1.insert_text((72, 60), "1 Introduction", fontsize=14)
+    p1.insert_image(pymupdf.Rect(120, 100, 420, 300), stream=_TINY_PNG)
+    p1.insert_text((120, 320), "Figure 1: Embedded raster architecture diagram.", fontsize=10)
+
+    # Page 2: vector graphic diagram with heading above and caption below
+    p2 = doc.new_page(width=595, height=842)
+    p2.insert_text((72, 70), "Visualizations", fontsize=14)
+    shape = p2.new_shape()
+    shape.draw_rect(pymupdf.Rect(120, 100, 460, 280))
+    shape.draw_line(pymupdf.Point(140, 140), pymupdf.Point(440, 240))
+    shape.draw_line(pymupdf.Point(140, 240), pymupdf.Point(440, 140))
+    shape.draw_rect(pymupdf.Rect(240, 160, 340, 220))
+    shape.finish(color=(0.1, 0.3, 0.7), fill=(0.9, 0.94, 1.0), width=1.5)
+    shape.commit()
+    p2.insert_text((120, 305), "Figure 2: Vector attention diagram.", fontsize=10)
+
+    # Page 3: bordered multi-row table
+    p3 = doc.new_page(width=595, height=842)
+    p3.insert_text((72, 70), "Table 1: Benchmark comparison across models.", fontsize=10)
+    tshape = p3.new_shape()
+    xs = [80, 240, 330, 420, 510]
+    ys = [100, 130, 160, 190, 220]
+    for y in ys:
+        tshape.draw_line(pymupdf.Point(xs[0], y), pymupdf.Point(xs[-1], y))
+    for x in xs:
+        tshape.draw_line(pymupdf.Point(x, ys[0]), pymupdf.Point(x, ys[-1]))
+    tshape.finish(color=(0, 0, 0), width=1.0)
+    tshape.commit()
+    rows = [
+        ["Model", "Metric A", "Metric B", "Cost"],
+        ["Baseline", "24.6", "39.2", "1.0e20"],
+        ["Ensemble", "26.3", "41.1", "1.8e20"],
+        ["Ours", "28.4", "41.8", "2.3e19"],
+    ]
+    for r_idx, row in enumerate(rows):
+        for c_idx, cell in enumerate(row):
+            p3.insert_text((xs[c_idx] + 8, ys[r_idx] + 20), cell, fontsize=10)
+
+    pdf_bytes = doc.tobytes()
+    doc.close()
+    return pdf_bytes
+
+
+def test_fix7_pdf_fallback_maps_all_image_comments_and_crops_complex_tables(tmp_path: Path) -> None:
+    pdf_bytes = _build_synthetic_academic_pdf()
+    storage = FakeStorage()
+    settings = _settings(tmp_path)
+
+    class _MarkdownOnlyExtractor:
+        def extract(self, pdf_path: Path, image_dir: Path) -> dict[str, Any]:
+            return normalize_remote_parse(
+                {
+                    "markdown": (
+                        "# Test Paper\n\n"
+                        "Intro.\n\n"
+                        "<!-- image -->\n\n"
+                        "Figure 1: Embedded raster architecture diagram.\n\n"
+                        "<!-- image -->\n\n"
+                        "Figure 2: Vector attention diagram.\n\n"
+                        "| Model | Metric A | Metric B | Cost |\n"
+                        "| --- | --- | --- | --- |\n"
+                        "| Baseline | 24.6 | 39.2 | 1.0e20 |\n"
+                        "| Ensemble | 26.3 | 41.1 | 1.8e20 |\n"
+                        "| Ours | 28.4 | 41.8 | 2.3e19 |\n"
+                    )
+                },
+                image_dir,
+            )
+
+    parser = PdfParser(settings, storage, extractor=_MarkdownOnlyExtractor())  # type: ignore[arg-type]
+    parsed = parser.parse_and_store("job_fallback", pdf_bytes)
+
+    assert "<!-- image -->" not in parsed.markdown
+    assert len(parsed.figure_manifest) == 2
+    assert len(parsed.table_manifest) == 1
+    assert "{{FIG_001}}" in parsed.markdown
+    assert "{{FIG_002}}" in parsed.markdown
+    assert "{{TABLE_001}}" in parsed.markdown
+    for fig in parsed.figure_manifest:
+        assert storage.download(fig["key"]).startswith(b"\x89PNG")
+    assert storage.download(parsed.table_manifest[0]["key"]).startswith(b"\x89PNG")
+
+    work_dir = tmp_path / "render_fallback"
+    work_dir.mkdir()
+    renderer = PdfRenderer(settings, storage)
+    local_assets = renderer._download_assets_parallel(
+        work_dir, [], parsed.figure_manifest, parsed.table_manifest, []
+    )
+    prepared = renderer._reinject_assets(
+        parsed.markdown,
+        work_dir,
+        [],
+        parsed.figure_manifest,
+        parsed.table_manifest,
+        [],
+        local_assets=local_assets,
+    )
+    html_doc = renderer._to_html(prepared, work_dir=work_dir)
+    assert "<!-- image -->" not in html_doc
+    assert "<-- image" not in html_doc
+    # Every figure in figure_manifest renders an <img>, plus the cropped table image.
+    figure_imgs = html_doc.count('class="paper-figure"><img ')
+    assert figure_imgs == len(parsed.figure_manifest)
+    assert html_doc.count("<img ") == len(parsed.figure_manifest) + len(parsed.table_manifest)
+
+    html_path = work_dir / "paper.html"
+    html_path.write_text(html_doc, encoding="utf-8")
+    allowed_roots = (work_dir.resolve(), renderer.assets_dir.resolve())
+    aborted: list[str] = []
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        try:
+            ctx = browser.new_context(java_script_enabled=True, offline=True)
+            page = ctx.new_page()
+            page.route(
+                "**/*",
+                lambda r: r.continue_()
+                if _is_allowed_browser_url(r.request.url, allowed_roots)
+                else (aborted.append(r.request.url), r.abort("blockedbyclient")),
+            )
+            page.goto(html_path.resolve().as_uri(), wait_until="networkidle")
+            widths = page.evaluate("Array.from(document.querySelectorAll('img')).map(i => i.naturalWidth)")
+            assert len(widths) == len(parsed.figure_manifest) + len(parsed.table_manifest)
+            assert all(w > 0 for w in widths)
+            assert aborted == []
+        finally:
+            browser.close()
+
+
+def test_fix8_bidi_wrapped_urls_cross_refs_and_visual_pdf_ltr_order(tmp_path: Path) -> None:
+    import pymupdf
+
+    # Rejoins PDF line-wrapped URLs without merging ordinary trailing prose words.
+    assert (
+        repair_wrapped_urls("متاح على https://github.com/ tensorflow/tensor2tensor.")
+        == "متاح على https://github.com/tensorflow/tensor2tensor."
+    )
+    assert (
+        repair_wrapped_urls("Visit https://example.com/ for details.")
+        == "Visit https://example.com/ for details."
+    )
+
+    sample_md = (
+        "الموضّحتان في Figure 1 وTable 2 ومجموعة التطوير Section 22.\n\n"
+        "خرج كل طبقة هو LayerNorm(x + Sublayer(x)) حيث dmodel = 512 و N = 6.\n\n"
+        "الكود متاح على https://github.com/ tensorflow/tensor2tensor.\n\n"
+        "<!-- image -->\n"
+    )
+    renderer = PdfRenderer(_settings(tmp_path), FakeStorage())
+    html_doc = renderer._to_html(sample_md, work_dir=tmp_path)
+    assert "<!-- image -->" not in html_doc
+    assert "&lt;!--" not in html_doc
+    assert '<bdi dir="ltr">Figure 1</bdi>' in html_doc
+    assert '<bdi dir="ltr">Table 2</bdi>' in html_doc
+    assert '<bdi dir="ltr">Section 22</bdi>' in html_doc
+    assert '<bdi dir="ltr">LayerNorm(x + Sublayer(x))</bdi>' in html_doc
+    assert '<bdi dir="ltr">dmodel = 512</bdi>' in html_doc
+    assert '<bdi dir="ltr">N = 6</bdi>' in html_doc
+    assert '<bdi dir="ltr">https://github.com/tensorflow/tensor2tensor</bdi>' in html_doc
+
+    # Verify visual LTR x-coordinates in the actual Playwright-rendered PDF.
+    pdf_bytes = renderer.render("job_bidi", sample_md)
+    with pymupdf.open(stream=pdf_bytes, filetype="pdf") as doc:
+        words = doc[0].get_text("words")
+        by_text: dict[str, list[tuple[float, float]]] = {}
+        for x0, y0, _x1, _y1, word, *_ in words:
+            by_text.setdefault(word.strip(".,:"), []).append((float(x0), float(y0)))
+
+        def _assert_ltr(left: str, right: str) -> None:
+            assert left in by_text and right in by_text, f"Missing {left} or {right} in {list(by_text)}"
+            lx, ly = by_text[left][0]
+            # Pick right token on the same line
+            same_line = [rx for rx, ry in by_text[right] if abs(ry - ly) < 5]
+            assert same_line, f"{right} not on same line as {left}"
+            assert lx < same_line[0], f"Expected {left} ({lx}) left of {right} ({same_line[0]})"
+
+        _assert_ltr("Figure", "1")
+        _assert_ltr("Table", "2")
+        _assert_ltr("Section", "22")
+        assert any("https://github.com/tensorflow/tensor2tensor" in w[4] for w in words)
+
+
+def test_fix9_complex_table_detection_and_cropped_image_rendering(tmp_path: Path) -> None:
+    assert is_complex_table_html('<table><tr><th colspan="2">BLEU</th></tr></table>') is True
+    assert is_complex_table_html('<table><tr><td rowspan="3">(A)</td><td>1</td></tr></table>') is True
+    assert is_complex_table_html("<table><tr><td>Line 1<br/>Line 2</td></tr></table>") is True
+    assert is_complex_table_html("<table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table>") is False
+
+    pdf_bytes = _build_synthetic_academic_pdf()
+    storage = FakeStorage()
+    settings = _settings(tmp_path)
+
+    class _ImagelessComplexTableExtractor:
+        def extract(self, pdf_path: Path, image_dir: Path) -> dict[str, Any]:
+            return normalize_remote_parse(
+                {
+                    "markdown": "# Paper\n\n<table><tr><th colspan=\"2\">Model</th><th>Metric A</th><th>Cost</th></tr><tr><td>Ours</td><td>big</td><td>28.4</td><td>2.3e19</td></tr></table>\n",
+                },
+                image_dir,
+            )
+
+    parser = PdfParser(settings, storage, extractor=_ImagelessComplexTableExtractor())  # type: ignore[arg-type]
+    parsed = parser.parse_and_store("job_complex_table", pdf_bytes)
+    assert len(parsed.table_manifest) == 1
+    assert parsed.table_manifest[0].get("key")
+    assert storage.download(parsed.table_manifest[0]["key"]).startswith(b"\x89PNG")
+
+    work_dir = tmp_path / "render_complex_table"
+    work_dir.mkdir()
+    renderer = PdfRenderer(settings, storage)
+    local_assets = renderer._download_assets_parallel(work_dir, [], [], parsed.table_manifest, [])
+    prepared = renderer._reinject_assets(
+        parsed.markdown, work_dir, [], [], parsed.table_manifest, [], local_assets=local_assets
+    )
+    html_doc = renderer._to_html(prepared, work_dir=work_dir)
+    assert '<figure class="paper-figure paper-table"><img ' in html_doc
+    assert "<table" not in html_doc

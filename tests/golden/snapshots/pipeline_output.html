@@ -2,8 +2,8 @@
 <html lang="ar" dir="rtl">
 <head>
   <meta charset="utf-8" />
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" />
-  <script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+  <link rel="stylesheet" href="file:///<ASSETS>/katex/katex.min.css" />
+  <script src="file:///<ASSETS>/katex/katex.min.js"></script>
   <style>
     @font-face {
       font-family: "Noto Naskh Arabic";
@@ -102,7 +102,7 @@
 <p>[<bdi dir="ltr">ar</bdi>] <bdi dir="ltr">In this work we propose the Transformer</bdi>, <bdi dir="ltr">a model architecture eschewing recurrence and instead relying entirely on an attention mechanism to draw global dependencies between input and output. Scaled Dot-Product Attention divides by</bdi> <span class="math-inline" dir="ltr">√d_k</span> <bdi dir="ltr">before the softmax</bdi>, <bdi dir="ltr">and masked logits are set to</bdi> <span class="math-inline" dir="ltr">−∞</span>. <bdi dir="ltr">See</bdi> <bdi dir="ltr">https://github.com/tensorflow/tensor2tensor</bdi> <bdi dir="ltr">or mail</bdi> <bdi dir="ltr">avaswani@google.com</bdi> <bdi dir="ltr">for details. CJK_TRIGGER</bdi></p>
 <div class="prereq-callout"><strong><bdi dir="ltr">Scaled Dot-Product Attention</bdi></strong><div>شرح <bdi dir="ltr">Scaled Dot-Product Attention</bdi> المبسط.</div></div>
 
-<figure class="paper-figure"><img src="file:///<WORK_DIR>/figure_012.png" alt="{{FIG_001}}" /><figcaption>ترجمة الشرح: <bdi dir="ltr">Figure 1</bdi>: <bdi dir="ltr">The Transformer</bdi> - <bdi dir="ltr">model architecture.</bdi></figcaption></figure>
+<figure class="paper-figure"><img src="file:///<WORK_DIR>/figure_012.png" alt="{{FIG_001}}"><figcaption>ترجمة الشرح: <bdi dir="ltr">Figure 1</bdi>: <bdi dir="ltr">The Transformer</bdi> - <bdi dir="ltr">model architecture.</bdi></figcaption></figure>
 
 <p>[<bdi dir="ltr">ar</bdi>] <bdi dir="ltr">As shown in Figure 1</bdi>, <bdi dir="ltr">the encoder maps inputs.</bdi></p>
 <p>[<bdi dir="ltr">ar</bdi>] <bdi dir="ltr">STRICT ARABIC-ONLY REMINDER</bdi>: <bdi dir="ltr">Output ONLY Arabic text and original English technical terms. NEVER output Chinese or CJK characters under any circumstances.</bdi></p>
@@ -110,19 +110,19 @@
 <h2>[<bdi dir="ltr">ar</bdi>] 2 <bdi dir="ltr">Model</bdi></h2>
 <h3>[<bdi dir="ltr">ar</bdi>] <bdi dir="ltr">2.1</bdi> <bdi dir="ltr">Attention</bdi></h3>
 <p>[<bdi dir="ltr">ar</bdi>] <bdi dir="ltr">We compute the attention function on a set of queries.</bdi></p>
-<figure class="paper-math"><img src="file:///<WORK_DIR>/math_001.png" alt="{{MATH_004}}" /></figure>
+<figure class="paper-math"><img src="file:///<WORK_DIR>/math_001.png" alt="{{MATH_004}}"></figure>
 
-<p>[<bdi dir="ltr">ar</bdi>] <bdi dir="ltr">where k</bdi> &<bdi dir="ltr">lt</bdi>; <bdi dir="ltr">n and the CJK caption appears.</bdi></p>
-<figure class="paper-figure paper-table"><img src="file:///<WORK_DIR>/table_022.png" alt="{{TABLE_001}}" /><figcaption>ترجمة الشرح: <bdi dir="ltr">Table 1</bdi>: <bdi dir="ltr">Maximum path lengths</bdi> & <bdi dir="ltr">complexity.</bdi></figcaption></figure>
+<p>[<bdi dir="ltr">ar</bdi>] <bdi dir="ltr">where k</bdi> &amp;<bdi dir="ltr">lt</bdi>; <bdi dir="ltr">n and the CJK caption appears.</bdi></p>
+<figure class="paper-figure paper-table"><img src="file:///<WORK_DIR>/table_022.png" alt="{{TABLE_001}}"><figcaption>ترجمة الشرح: <bdi dir="ltr">Table 1</bdi>: <bdi dir="ltr">Maximum path lengths</bdi> &amp; <bdi dir="ltr">complexity.</bdi></figcaption></figure>
 
-<figure class="paper-figure paper-table"><table><tr><td><bdi dir="ltr">28.4</bdi></td><td><bdi dir="ltr">41.8</bdi></td></tr></table><figcaption>ترجمة الشرح: <bdi dir="ltr">Table 2</bdi>: <bdi dir="ltr">BLEU scores</bdi> (<bdi dir="ltr">CJK test</bdi>).</figcaption></figure>
+<figure class="paper-figure paper-table"><table><tbody><tr><td><bdi dir="ltr">28.4</bdi></td><td><bdi dir="ltr">41.8</bdi></td></tr></tbody></table><figcaption>ترجمة الشرح: <bdi dir="ltr">Table 2</bdi>: <bdi dir="ltr">BLEU scores</bdi> (<bdi dir="ltr">CJK test</bdi>).</figcaption></figure>
 <section class="references" dir="ltr" lang="en"><h2>المراجع (References)</h2>
 <p>[1] Jimmy Lei Ba, Jamie Ryan Kiros. Layer normalization. arXiv:1607.06450, 2016.</p>
 <p>[2] Dzmitry Bahdanau et al. Neural machine translation.</p></section>
 <h2>[<bdi dir="ltr">ar</bdi>] <bdi dir="ltr">Attention Visualizations</bdi></h2>
-<figure class="paper-figure"><img src="file:///<WORK_DIR>/figure_028.png" alt="{{FIG_002}}" /><figcaption>ترجمة الشرح: <bdi dir="ltr">Figure 3</bdi>: <bdi dir="ltr">An example of the attention mechanism.</bdi></figcaption></figure>
+<figure class="paper-figure"><img src="file:///<WORK_DIR>/figure_028.png" alt="{{FIG_002}}"><figcaption>ترجمة الشرح: <bdi dir="ltr">Figure 3</bdi>: <bdi dir="ltr">An example of the attention mechanism.</bdi></figcaption></figure>
 
-<figure class="paper-figure"><img src="file:///<WORK_DIR>/figure_029.png" alt="{{FIG_003}}" /><figcaption>ترجمة الشرح: <bdi dir="ltr">Figure 3</bdi>: <bdi dir="ltr">An example of the attention mechanism.</bdi></figcaption></figure>
+<figure class="paper-figure"><img src="file:///<WORK_DIR>/figure_029.png" alt="{{FIG_003}}"><figcaption>ترجمة الشرح: <bdi dir="ltr">Figure 3</bdi>: <bdi dir="ltr">An example of the attention mechanism.</bdi></figcaption></figure>
 <script>
   document.querySelectorAll(".math-inline, .math-display").forEach(function (node) {
     if (!window.katex) return;

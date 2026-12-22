@@ -1,10 +1,11 @@
 services:
   redis:
     image: redis:7-alpine
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:-dev-redis-secret}"]
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", "REDISCLI_AUTH=${REDIS_PASSWORD:-dev-redis-secret} redis-cli ping"]
       interval: 5s
       timeout: 3s
       retries: 10
@@ -16,9 +17,9 @@ services:
     env_file:
       - ../.env
     environment:
-      REDIS_URL: redis://redis:6379/0
-      CELERY_BROKER_URL: redis://redis:6379/0
-      CELERY_RESULT_BACKEND: redis://redis:6379/1
+      REDIS_URL: redis://:${REDIS_PASSWORD:-dev-redis-secret}@redis:6379/0
+      CELERY_BROKER_URL: redis://:${REDIS_PASSWORD:-dev-redis-secret}@redis:6379/0
+      CELERY_RESULT_BACKEND: redis://:${REDIS_PASSWORD:-dev-redis-secret}@redis:6379/1
       JOB_STORE_BACKEND: supabase
       CHECKPOINTER_BACKEND: postgres
     expose:
@@ -45,7 +46,7 @@ services:
         "8000",
         "--proxy-headers",
         "--forwarded-allow-ips",
-        "*",
+        "127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16",
       ]
 
   worker:
@@ -55,9 +56,9 @@ services:
     env_file:
       - ../.env
     environment:
-      REDIS_URL: redis://redis:6379/0
-      CELERY_BROKER_URL: redis://redis:6379/0
-      CELERY_RESULT_BACKEND: redis://redis:6379/1
+      REDIS_URL: redis://:${REDIS_PASSWORD:-dev-redis-secret}@redis:6379/0
+      CELERY_BROKER_URL: redis://:${REDIS_PASSWORD:-dev-redis-secret}@redis:6379/0
+      CELERY_RESULT_BACKEND: redis://:${REDIS_PASSWORD:-dev-redis-secret}@redis:6379/1
       JOB_STORE_BACKEND: supabase
       CHECKPOINTER_BACKEND: postgres
     depends_on:
@@ -87,7 +88,7 @@ services:
     env_file:
       - ../.env
     ports:
-      - "${PROMETHEUS_PORT:-9090}:9090"
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
     volumes:
       - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus_data:/prometheus
@@ -97,17 +98,16 @@ services:
     command:
       - "--config.file=/etc/prometheus/prometheus.yml"
       - "--storage.tsdb.path=/prometheus"
-      - "--web.enable-lifecycle"
 
   grafana:
     image: grafana/grafana:11.6.0-ubuntu
     env_file:
       - ../.env
     ports:
-      - "${GRAFANA_PORT:-3001}:3000"
+      - "127.0.0.1:${GRAFANA_PORT:-3001}:3000"
     environment:
       GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
-      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?GRAFANA_ADMIN_PASSWORD must be set}
       GF_USERS_ALLOW_SIGN_UP: ${GRAFANA_ALLOW_SIGN_UP:-false}
     volumes:
       - grafana_data:/var/lib/grafana

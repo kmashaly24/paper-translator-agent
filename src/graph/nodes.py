@@ -104,6 +104,8 @@ def parse_and_extract_media(state: TranslatorState, runtime: Runtime) -> dict[st
     job_id = state["job_id"]
     runtime.job_store.update(job_id, status="running", stage="parse_and_extract_media", progress=0.1)
     pdf_bytes = runtime.storage.download(state["source_key"])
+    if not pdf_bytes.startswith(b"%PDF-"):
+        raise ValueError("Uploaded file is not a valid PDF")
     parsed = runtime.pdf_parser.parse_and_store(job_id, pdf_bytes)
     figure_manifest = _translate_captions(parsed.figure_manifest, runtime)
     table_manifest = _translate_captions(parsed.table_manifest, runtime)

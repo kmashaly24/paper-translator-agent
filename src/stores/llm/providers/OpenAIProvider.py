@@ -58,6 +58,7 @@ class OpenAIProvider(LLMProvider):
         kwargs: dict[str, Any] = {
             "api_key": api_key,
             "timeout": self.settings.openai_timeout_seconds,
+            "max_retries": 0,
         }
         if self.settings.openai_base_url:
             kwargs["base_url"] = self.settings.openai_base_url.rstrip("/")
@@ -86,7 +87,8 @@ class OpenAIProvider(LLMProvider):
     ) -> T:
         model = self.settings.openai_quality_model if quality else self.settings.openai_model
         last_error: Exception | None = None
-        for attempt in range(1, self.settings.llm_max_retries + 1):
+        attempts = max(1, self.settings.llm_max_retries)
+        for attempt in range(1, attempts + 1):
             try:
                 raw = self._generate(
                     prompt,
@@ -98,8 +100,19 @@ class OpenAIProvider(LLMProvider):
             except (ValidationError, json.JSONDecodeError, ValueError) as exc:
                 last_error = exc
                 logger.warning("Structured OpenAI output failed on attempt %s: %s", attempt, exc)
-                time.sleep(min(2 ** (attempt - 1), 8))
+                if attempt < attempts:
+                    time.sleep(min(2 ** (attempt - 1), 8))
         raise RuntimeError(f"OpenAI structured output failed: {last_error}") from last_error
+
+    @staticmethod
+    def _is_retryable(exc: Exception) -> bool:
+        status = getattr(exc, "status_code", None)
+        if isinstance(status, int):
+            return status in {408, 429, 500, 502, 503, 504}
+        if isinstance(exc, (ValueError, TimeoutError, ConnectionError, OSError)):
+            return True
+        text = str(exc).lower()
+        return any(tok in text for tok in ("429", "500", "502", "503", "504", "timeout", "connection"))
 
     def _generate(
         self,
@@ -111,7 +124,8 @@ class OpenAIProvider(LLMProvider):
     ) -> str:
         client = self._ensure_client()
         last_error: Exception | None = None
-        for attempt in range(1, self.settings.llm_max_retries + 1):
+        attempts = max(1, self.settings.llm_max_retries)
+        for attempt in range(1, attempts + 1):
             try:
                 kwargs: dict[str, Any] = {
                     "model": model,
@@ -140,7 +154,7 @@ class OpenAIProvider(LLMProvider):
             except Exception as exc:  # noqa: BLE001
                 last_error = exc
                 logger.warning("OpenAI call failed on attempt %s: %s", attempt, exc)
-                if attempt >= self.settings.llm_max_retries:
+                if attempt >= attempts or not self._is_retryable(exc):
                     break
                 time.sleep(min(2 ** (attempt - 1), 8))
         raise RuntimeError(f"OpenAI request failed: {last_error}") from last_error

@@ -5,6 +5,7 @@ import json
 import logging
 import time
 from typing import Any, TypeVar
+from weakref import WeakKeyDictionary
 
 from langsmith import traceable
 from pydantic import BaseModel, ValidationError
@@ -41,7 +42,9 @@ class GeminiProvider(LLMProvider):
         self.settings = settings
         self._client = client
         self._async_client = None
-        self._semaphore: asyncio.Semaphore | None = None
+        self._semaphores: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = (
+            WeakKeyDictionary()
+        )
 
     def _ensure_client(self) -> Any:
         if self._client is not None:
@@ -56,11 +59,7 @@ class GeminiProvider(LLMProvider):
             genai.Client(
                 api_key=self.settings.gemini_api_key,
                 http_options=types.HttpOptions(
-                    retry_options=types.HttpRetryOptions(
-                        initial_delay=1.0,
-                        attempts=max(self.settings.gemini_max_retries, 1),
-                        http_status_codes=[408, 429, 500, 502, 503, 504],
-                    ),
+                    retry_options=types.HttpRetryOptions(attempts=1),
                     timeout=120_000,
                 ),
             )
@@ -89,7 +88,8 @@ class GeminiProvider(LLMProvider):
     ) -> T:
         model = self.settings.gemini_quality_model if quality else self.settings.gemini_model
         last_error: Exception | None = None
-        for attempt in range(1, self.settings.gemini_max_retries + 1):
+        attempts = max(1, self.settings.gemini_max_retries)
+        for attempt in range(1, attempts + 1):
             try:
                 raw = self._generate(
                     prompt,
@@ -101,7 +101,8 @@ class GeminiProvider(LLMProvider):
             except (ValidationError, json.JSONDecodeError, ValueError) as exc:
                 last_error = exc
                 logger.warning("Structured Gemini output failed on attempt %s: %s", attempt, exc)
-                time.sleep(min(2 ** (attempt - 1), 8))
+                if attempt < attempts:
+                    time.sleep(min(2 ** (attempt - 1), 8))
         raise RuntimeError(f"Gemini structured output failed: {last_error}") from last_error
 
     def _generate(
@@ -121,7 +122,8 @@ class GeminiProvider(LLMProvider):
             config_kwargs["response_json_schema"] = gemini_json_schema(schema)
 
         last_error: Exception | None = None
-        for attempt in range(1, self.settings.gemini_max_retries + 1):
+        attempts = max(1, self.settings.gemini_max_retries)
+        for attempt in range(1, attempts + 1):
             try:
                 response = client.models.generate_content(
                     model=model,
@@ -135,7 +137,7 @@ class GeminiProvider(LLMProvider):
             except Exception as exc:  # noqa: BLE001
                 last_error = exc
                 logger.warning("Gemini call failed on attempt %s: %s", attempt, exc)
-                if attempt >= self.settings.gemini_max_retries:
+                if attempt >= attempts or (not self._is_retryable(exc) and not isinstance(exc, ValueError)):
                     break
                 time.sleep(min(2 ** (attempt - 1), 8))
         raise RuntimeError(f"Gemini request failed: {last_error}") from last_error
@@ -146,17 +148,16 @@ class GeminiProvider(LLMProvider):
         if self._client is not None and hasattr(self._client, "aio"):
             self._async_client = self._client
             return self._async_client
-        if not self.settings.gemini_api_key:
-            raise RuntimeError("GEMINI_API_KEY is required")
-        from google import genai
-
-        self._async_client = genai.Client(api_key=self.settings.gemini_api_key)
+        self._async_client = self._ensure_client()
         return self._async_client
 
     def _get_semaphore(self) -> asyncio.Semaphore:
-        if self._semaphore is None:
-            self._semaphore = asyncio.Semaphore(max(1, self.settings.gemini_max_concurrency))
-        return self._semaphore
+        loop = asyncio.get_running_loop()
+        sem = self._semaphores.get(loop)
+        if sem is None:
+            sem = asyncio.Semaphore(max(1, self.settings.gemini_max_concurrency))
+            self._semaphores[loop] = sem
+        return sem
 
     @staticmethod
     def _is_retryable(exc: Exception) -> bool:
@@ -186,7 +187,8 @@ class GeminiProvider(LLMProvider):
     ) -> T:
         model = self.settings.gemini_quality_model if quality else self.settings.gemini_model
         last_error: Exception | None = None
-        for attempt in range(1, self.settings.gemini_max_retries + 1):
+        attempts = max(1, self.settings.gemini_max_retries)
+        for attempt in range(1, attempts + 1):
             try:
                 raw = await self._generate_async(
                     prompt,
@@ -198,7 +200,8 @@ class GeminiProvider(LLMProvider):
             except (ValidationError, json.JSONDecodeError, ValueError) as exc:
                 last_error = exc
                 logger.warning("Async structured Gemini output failed on attempt %s: %s", attempt, exc)
-                await asyncio.sleep(min(2 ** (attempt - 1), 8))
+                if attempt < attempts:
+                    await asyncio.sleep(min(2 ** (attempt - 1), 8))
         raise RuntimeError(f"Gemini structured output failed: {last_error}") from last_error
 
     async def _generate_async(
@@ -218,7 +221,8 @@ class GeminiProvider(LLMProvider):
             config_kwargs["response_json_schema"] = gemini_json_schema(schema)
 
         last_error: Exception | None = None
-        for attempt in range(1, self.settings.gemini_max_retries + 1):
+        attempts = max(1, self.settings.gemini_max_retries)
+        for attempt in range(1, attempts + 1):
             try:
                 async with self._get_semaphore():
                     response = await client.aio.models.generate_content(
@@ -233,10 +237,7 @@ class GeminiProvider(LLMProvider):
             except Exception as exc:  # noqa: BLE001
                 last_error = exc
                 logger.warning("Async Gemini call failed on attempt %s: %s", attempt, exc)
-                if attempt >= self.settings.gemini_max_retries or not self._is_retryable(exc):
-                    if attempt >= self.settings.gemini_max_retries:
-                        break
-                    if not self._is_retryable(exc) and not isinstance(exc, ValueError):
-                        break
+                if attempt >= attempts or (not self._is_retryable(exc) and not isinstance(exc, ValueError)):
+                    break
                 await asyncio.sleep(min(2 ** (attempt - 1), 8))
         raise RuntimeError(f"Gemini request failed: {last_error}") from last_error

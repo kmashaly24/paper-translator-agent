@@ -11,8 +11,10 @@ from uuid import uuid4
 
 from helpers.config import Settings
 from utils.placeholders import fig_token, math_token, table_token
-from stores.storage.providers.S3StorageProvider import StorageClient
+from stores.storage.providers.S3StorageProvider import OBJECT_PART_RE, StorageClient
 from utils.temp_cleanup import cleanup_temp_dir
+
+SAFE_KIND_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 
 REF_HEADING_RE = re.compile(r"^(references|bibliography|works cited)\s*$", re.IGNORECASE)
 PAGE_NUMBER_RE = re.compile(r"^(?:page\s*)?\d+(?:\s*/\s*\d+)?$|^--\s*\d+\s+of\s+\d+\s*--$", re.I)
@@ -356,10 +358,16 @@ def _form_bool(value: bool) -> str:
 def normalize_remote_parse(payload: dict[str, Any], image_dir: Path) -> dict[str, Any]:
     items = payload.get("items")
     if isinstance(items, list) and items and all(isinstance(item, dict) for item in items):
-        _save_item_images(items, image_dir)
-        mapped = map_structured_items(items)
+        sanitized_items = [{k: v for k, v in item.items() if k != "path"} for item in items]
+        _save_item_images(sanitized_items, image_dir)
+        mapped = map_structured_items(sanitized_items)
+        resolved_dir = image_dir.resolve()
         mapped["media_files"] = [
-            item for item in mapped["media_files"] if item.get("path") and Path(item["path"]).exists()
+            item
+            for item in mapped["media_files"]
+            if item.get("path")
+            and Path(item["path"]).exists()
+            and Path(item["path"]).resolve().is_relative_to(resolved_dir)
         ]
         return mapped
 
@@ -368,7 +376,7 @@ def normalize_remote_parse(payload: dict[str, Any], image_dir: Path) -> dict[str
         raise RuntimeError("Docling parse response did not include markdown")
     image_dir.mkdir(parents=True, exist_ok=True)
     markdown, media, figures, tables, maths = _materialize_remote_assets(markdown, payload, image_dir)
-    markdown = number_reference_entries(markdown).strip() + "\\n"
+    markdown = number_reference_entries(markdown).strip() + "\n"
     return {
         "markdown": markdown,
         "media_files": media,
@@ -495,7 +503,7 @@ def _materialize_remote_assets(
             if kind == "figure" and data:
                 token = add_figure(data, caption, page)
                 if token not in markdown:
-                    markdown += f"\\n\\n{token}\\n"
+                    markdown += f"\n\n{token}\n"
             elif kind == "table":
                 index = len(tables) + 1
                 token = table_token(index)
@@ -529,19 +537,33 @@ def _materialize_remote_assets(
                     }
                 )
                 if token not in markdown:
-                    markdown += f"\\n\\n{token}\\n"
+                    markdown += f"\n\n{token}\n"
     return markdown, media, figures, tables, maths
+
+
+def _safe_image_filename(raw_name: Any, kind: str, index: int) -> str:
+    safe_kind = kind if SAFE_KIND_RE.match(kind or "") else "figure"
+    fallback = f"{safe_kind}_{index:03d}.png"
+    if not raw_name or not isinstance(raw_name, str):
+        return fallback
+    raw = raw_name.strip()
+    if "/" in raw or "\\" in raw or raw in {".", ".."} or not OBJECT_PART_RE.match(raw):
+        return fallback
+    return raw
 
 
 def _save_item_images(items: list[dict[str, Any]], image_dir: Path) -> None:
     image_dir.mkdir(parents=True, exist_ok=True)
+    resolved_dir = image_dir.resolve()
     for index, item in enumerate(items, start=1):
         data = _image_bytes_from_item(item)
-        if not data or item.get("path"):
+        if not data:
             continue
         kind = str(item.get("type") or "figure")
-        name = item.get("image_name") or f"{kind}_{index:03d}.png"
-        path = image_dir / str(name)
+        safe_name = _safe_image_filename(item.get("image_name"), kind, index)
+        path = (resolved_dir / safe_name).resolve()
+        if not path.is_relative_to(resolved_dir):
+            raise ValueError(f"Unsafe image path: {safe_name}")
         path.write_bytes(data)
         item["path"] = path
         item["image_name"] = path.name
@@ -591,7 +613,7 @@ class PdfParser:
 
         try:
             extracted = self.extractor.extract(pdf_path, image_dir)
-            media = self._upload_media(job_id, extracted["media_files"])
+            media = self._upload_media(job_id, extracted["media_files"], allowed_dir=image_dir)
             markdown = extracted["markdown"]
             source_md_key = self.storage.job_key(job_id, "source.md")
             self.storage.upload(
@@ -629,13 +651,22 @@ class PdfParser:
         finally:
             cleanup_temp_dir(work_dir, Path(self.settings.temp_dir))
 
-    def _upload_media(self, job_id: str, media_files: list[dict[str, Any]]) -> list[MediaItem]:
+    def _upload_media(
+        self,
+        job_id: str,
+        media_files: list[dict[str, Any]],
+        *,
+        allowed_dir: Path | None = None,
+    ) -> list[MediaItem]:
+        resolved_allowed = allowed_dir.resolve() if allowed_dir is not None else None
         pending: list[tuple[dict[str, Any], Path, str]] = []
         for item in media_files:
             path = item.get("path")
             if not path:
                 continue
             path = Path(path)
+            if resolved_allowed is not None and not path.resolve().is_relative_to(resolved_allowed):
+                raise ValueError(f"Media file path escapes work directory: {path}")
             if not path.exists():
                 continue
             key = self.storage.job_key(job_id, "images", path.name)

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from typing import Any
 from uuid import uuid4
 
@@ -19,9 +20,10 @@ from routes.schemes.jobs import (
     WorkerTaskStatus,
 )
 from models.assets import record_hitl_decision, record_storage_asset
-from stores.storage.providers.S3StorageProvider import StorageError
+from stores.storage.providers.S3StorageProvider import JOB_ID_RE, StorageError
 from tasks.pipeline import run_resume_prerequisites, run_resume_style, run_start_job
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/jobs", tags=["jobs"])
 
 
@@ -48,10 +50,15 @@ def _interrupt_payload(snapshot: Any) -> dict[str, Any] | None:
     return value if isinstance(value, dict) else {"value": value}
 
 
+def _update_if_changed(runtime: Runtime, job: Any, **fields: Any) -> Any:
+    changed = {key: value for key, value in fields.items() if getattr(job, key, None) != value}
+    if not changed:
+        return job
+    return runtime.job_store.update(job.job_id, **changed)
+
+
 def sync_job_from_graph(runtime: Runtime, job_id: str) -> JobStateResponse:
-    job = runtime.job_store.get(job_id)
-    if job is None:
-        raise HTTPException(status_code=404, detail="Job not found")
+    job = _require_job(runtime, job_id)
 
     snapshot = _snapshot(runtime, job_id)
     values = snapshot.values or {}
@@ -64,8 +71,9 @@ def sync_job_from_graph(runtime: Runtime, job_id: str) -> JobStateResponse:
         status = "awaiting_prerequisites" if hitl_type == "prerequisites" else "awaiting_style"
         stage = status
         progress = 0.4 if hitl_type == "prerequisites" else 0.6
-        runtime.job_store.update(
-            job_id,
+        job = _update_if_changed(
+            runtime,
+            job,
             status=status,
             stage=stage,
             progress=progress,
@@ -73,8 +81,9 @@ def sync_job_from_graph(runtime: Runtime, job_id: str) -> JobStateResponse:
             error=None,
         )
     elif values.get("output_key") or values.get("stage") == "completed":
-        runtime.job_store.update(
-            job_id,
+        job = _update_if_changed(
+            runtime,
+            job,
             status="completed",
             stage="completed",
             progress=1.0,
@@ -85,16 +94,15 @@ def sync_job_from_graph(runtime: Runtime, job_id: str) -> JobStateResponse:
     elif job.status == "failed":
         pass
     elif values:
-        runtime.job_store.update(
-            job_id,
+        job = _update_if_changed(
+            runtime,
+            job,
             status="running",
             stage=values.get("stage") or job.stage,
             progress=float(values.get("progress") or job.progress),
             hitl=None,
         )
 
-    job = runtime.job_store.get(job_id)
-    assert job is not None
     return _job_state(job)
 
 
@@ -113,10 +121,33 @@ def _job_state(job: Any) -> JobStateResponse:
 
 
 def _require_job(runtime: Runtime, job_id: str):
+    if not JOB_ID_RE.match(job_id or ""):
+        raise HTTPException(status_code=404, detail="Job not found")
     job = runtime.job_store.get(job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="Job not found")
     return job
+
+
+def _enqueue_or_rollback(runtime: Runtime, job_before: Any, enqueue) -> None:
+    try:
+        enqueue()
+    except Exception:
+        if runtime.settings.celery_task_always_eager:
+            raise
+        logger.exception("Failed to enqueue task for job %s", job_before.job_id)
+        try:
+            runtime.job_store.update(
+                job_before.job_id,
+                status=job_before.status,
+                stage=job_before.stage,
+                progress=job_before.progress,
+                hitl=job_before.hitl,
+                error=job_before.error,
+            )
+        except Exception:
+            logger.exception("Failed to roll back job %s after enqueue error", job_before.job_id)
+        raise HTTPException(status_code=503, detail="Task queue unavailable")
 
 
 def _validate_job_key(runtime: Runtime, job_id: str, key: str) -> str:
@@ -158,9 +189,10 @@ def create_upload_url(payload: UploadUrlRequest, request: Request) -> UploadUrlR
             method="put_object",
             content_type=payload.content_type,
         )
-    except StorageError as exc:
-        runtime.job_store.update(job_id, status="failed", error=str(exc))
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except StorageError:
+        logger.exception("Failed to generate presigned upload URL for job %s", job_id)
+        runtime.job_store.update(job_id, status="failed", error="Storage service unavailable")
+        raise HTTPException(status_code=502, detail="Storage service unavailable")
 
     return UploadUrlResponse(
         job_id=job_id,
@@ -182,11 +214,26 @@ def start_job(job_id: str, request: Request, payload: StartJobRequest | None = N
     source_key = (payload.key if payload and payload.key else None) or job.source_key
     source_key = _validate_job_key(runtime, job_id, source_key)
     try:
-        exists = runtime.storage.exists(source_key)
-    except StorageError as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
+        size_getter = getattr(runtime.storage, "get_object_size", None)
+        if size_getter is not None:
+            size = size_getter(source_key)
+            exists = size is not None
+        else:
+            size = None
+            exists = runtime.storage.exists(source_key)
+    except StorageError:
+        logger.exception("Failed to inspect source PDF for job %s", job_id)
+        raise HTTPException(status_code=502, detail="Storage service unavailable")
     if not exists:
         raise HTTPException(status_code=400, detail="Source PDF was not found in storage")
+    if size is not None and size > runtime.settings.storage_max_upload_bytes:
+        raise HTTPException(status_code=400, detail="Source PDF exceeds maximum allowed upload size")
+
+    if job.status == "failed":
+        task_store = getattr(request.app.state, "task_store", None)
+        resetter = getattr(task_store, "reset_for_job", None)
+        if resetter is not None:
+            resetter(job_id)
 
     runtime.job_store.update(
         job_id,
@@ -197,7 +244,7 @@ def start_job(job_id: str, request: Request, payload: StartJobRequest | None = N
         hitl=None,
         progress=0.05,
     )
-    run_start_job.delay(job_id, source_key)
+    _enqueue_or_rollback(runtime, job, lambda: run_start_job.delay(job_id, source_key))
     if runtime.settings.celery_task_always_eager:
         return sync_job_from_graph(runtime, job_id)
     job = runtime.job_store.get(job_id)
@@ -250,7 +297,7 @@ def resume_prerequisites(
 
     record_hitl_decision(runtime, job_id, "prerequisites", payload.model_dump())
     runtime.job_store.update(job_id, status="queued", stage="prerequisites_reviewed", hitl=None)
-    run_resume_prerequisites.delay(job_id, payload.model_dump())
+    _enqueue_or_rollback(runtime, job, lambda: run_resume_prerequisites.delay(job_id, payload.model_dump()))
     if runtime.settings.celery_task_always_eager:
         return sync_job_from_graph(runtime, job_id)
     job = runtime.job_store.get(job_id)
@@ -273,7 +320,7 @@ def resume_style(job_id: str, payload: StyleResumeRequest, request: Request) -> 
 
     record_hitl_decision(runtime, job_id, "style", payload.model_dump())
     runtime.job_store.update(job_id, status="queued", stage="style_selected", hitl=None)
-    run_resume_style.delay(job_id, payload.model_dump())
+    _enqueue_or_rollback(runtime, job, lambda: run_resume_style.delay(job_id, payload.model_dump()))
     if runtime.settings.celery_task_always_eager:
         return sync_job_from_graph(runtime, job_id)
     job = runtime.job_store.get(job_id)
@@ -290,8 +337,9 @@ def download_result(job_id: str, request: Request) -> DownloadResponse:
         raise HTTPException(status_code=409, detail="Translated PDF is not ready")
     try:
         url = runtime.storage.generate_presigned_url(state.output_key, method="get_object")
-    except StorageError as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except StorageError:
+        logger.exception("Failed to generate presigned download URL for job %s", job_id)
+        raise HTTPException(status_code=502, detail="Storage service unavailable")
     return DownloadResponse(
         job_id=job.job_id,
         download_url=url,

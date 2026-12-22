@@ -4,9 +4,12 @@ import html
 import re
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote, urlparse
+from urllib.request import url2pathname
 from uuid import uuid4
 
 import markdown as markdown_lib
+import nh3
 
 from helpers.config import Settings
 from utils.enrichment import PREREQ_BLOCK_RE
@@ -29,12 +32,83 @@ REFERENCES_HEADING_RE = re.compile(
     re.IGNORECASE | re.MULTILINE,
 )
 
+ALLOWED_HTML_TAGS = {
+    "h1", "h2", "h3", "h4", "h5", "h6",
+    "p", "br", "hr",
+    "ul", "ol", "li", "dl", "dt", "dd",
+    "blockquote", "pre", "code",
+    "em", "strong", "b", "i", "u", "s", "del", "sup", "sub",
+    "a", "div", "span", "bdi", "section",
+    "figure", "figcaption", "img",
+    "table", "thead", "tbody", "tfoot", "tr", "th", "td", "caption", "colgroup", "col",
+}
+CLEAN_CONTENT_TAGS = {"script", "style", "iframe", "object", "embed", "noscript"}
+ALLOWED_HTML_ATTRIBUTES = {
+    "*": {"class", "dir", "lang"},
+    "img": {"src", "alt"},
+    "a": {"href", "title"},
+    "td": {"colspan", "rowspan"},
+    "th": {"colspan", "rowspan"},
+}
+
+
+def _file_uri_to_path(uri: str) -> Path | None:
+    parsed = urlparse(uri)
+    if parsed.scheme.lower() != "file":
+        return None
+    raw_path = url2pathname(unquote(parsed.path))
+    if not raw_path:
+        return None
+    try:
+        return Path(raw_path).resolve()
+    except OSError:
+        return None
+
+
+def _is_allowed_browser_url(url: str, allowed_roots: tuple[Path, ...]) -> bool:
+    path = _file_uri_to_path(url)
+    if path is None:
+        return False
+    return any(path.is_relative_to(root) for root in allowed_roots)
+
+
+def sanitize_rendered_html(html_text: str, *, work_dir: Path | None = None) -> str:
+    """Strip unsafe tags, attributes, and external image sources before Chromium renders."""
+    resolved_work = work_dir.resolve() if work_dir is not None else None
+
+    def attr_filter(element: str, attribute: str, value: str) -> str | None:
+        if element == "img" and attribute == "src":
+            path = _file_uri_to_path(value)
+            if path is None:
+                return None
+            if resolved_work is not None and not path.is_relative_to(resolved_work):
+                return None
+            return value
+        if element == "a" and attribute == "href":
+            scheme = urlparse(value).scheme.lower()
+            if scheme not in {"http", "https", "mailto", ""}:
+                return None
+            return value
+        return value
+
+    return nh3.clean(
+        html_text or "",
+        tags=ALLOWED_HTML_TAGS,
+        clean_content_tags=CLEAN_CONTENT_TAGS,
+        attributes=ALLOWED_HTML_ATTRIBUTES,
+        attribute_filter=attr_filter,
+        url_schemes={"file", "http", "https", "mailto"},
+        link_rel=None,
+    )
+
 
 class PdfRenderer:
     def __init__(self, settings: Settings, storage: StorageClient) -> None:
         self.settings = settings
         self.storage = storage
-        self.fonts_dir = Path(__file__).resolve().parents[1] / "assets" / "fonts"
+        self.assets_dir = Path(__file__).resolve().parents[1] / "assets"
+        self.fonts_dir = self.assets_dir / "fonts"
+        self.katex_dir = self.assets_dir / "katex"
 
     def render(
         self,
@@ -65,7 +139,7 @@ class PdfRenderer:
                 math_manifest or [],
                 local_assets=local_assets,
             )
-            html_doc = self._to_html(prepared)
+            html_doc = self._to_html(prepared, work_dir=work_dir)
             html_path = work_dir / "paper.html"
             html_path.write_text(html_doc, encoding="utf-8")
             return self._html_to_pdf(html_path)
@@ -178,14 +252,14 @@ class PdfRenderer:
             local_assets[key] = local_path
         return local_assets
 
-    def _to_html(self, markdown_text: str) -> str:
+    def _to_html(self, markdown_text: str, *, work_dir: Path | None = None) -> str:
         with_callouts = self._render_prereq_blocks(markdown_text)
         body_md, references_md = self._split_references(with_callouts)
         body_html = markdown_lib.markdown(
             escape_comparisons(unescape_markup(body_md)),
             extensions=["extra", "sane_lists", "tables", "fenced_code"],
         )
-        body_html = wrap_bidi_html(body_html)
+        body_html = sanitize_rendered_html(wrap_bidi_html(body_html), work_dir=work_dir)
         references_html = ""
         appendix_html = ""
         references_md, appendix_md = split_references_and_appendix(references_md)
@@ -194,16 +268,19 @@ class PdfRenderer:
                 unescape_markup(references_md),
                 extensions=["extra", "sane_lists", "tables", "fenced_code"],
             )
-            references_html = (
-                f'<section class="references" dir="ltr" lang="en">{references_html}</section>'
+            references_html = sanitize_rendered_html(
+                f'<section class="references" dir="ltr" lang="en">{references_html}</section>',
+                work_dir=work_dir,
             )
         if appendix_md:
             appendix_html = markdown_lib.markdown(
                 escape_comparisons(unescape_markup(appendix_md)),
                 extensions=["extra", "sane_lists", "tables", "fenced_code"],
             )
-            appendix_html = wrap_bidi_html(appendix_html)
+            appendix_html = sanitize_rendered_html(wrap_bidi_html(appendix_html), work_dir=work_dir)
 
+        katex_css = (self.katex_dir / "katex.min.css").resolve().as_uri()
+        katex_js = (self.katex_dir / "katex.min.js").resolve().as_uri()
         naskh = (self.fonts_dir / "NotoNaskhArabic-Regular.ttf").resolve().as_uri()
         naskh_bold = (self.fonts_dir / "NotoNaskhArabic-Bold.ttf").resolve().as_uri()
         sans = (self.fonts_dir / "NotoSans-Regular.ttf").resolve().as_uri()
@@ -213,8 +290,8 @@ class PdfRenderer:
 <html lang="{lang}" dir="rtl">
 <head>
   <meta charset="utf-8" />
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" />
-  <script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+  <link rel="stylesheet" href="{katex_css}" />
+  <script src="{katex_js}"></script>
   <style>
     @font-face {{
       font-family: "Noto Naskh Arabic";
@@ -341,21 +418,42 @@ class PdfRenderer:
     def _html_to_pdf(self, html_path: Path) -> bytes:
         from playwright.sync_api import sync_playwright
 
+        allowed_roots = (html_path.parent.resolve(), self.assets_dir.resolve())
+
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch()
-            page = browser.new_page()
-            page.goto(html_path.resolve().as_uri(), wait_until="networkidle")
+            context = None
             try:
-                page.wait_for_timeout(300)
-            except Exception:
-                pass
-            pdf_bytes = page.pdf(
-                format="A4",
-                print_background=True,
-                margin={"top": "18mm", "bottom": "18mm", "left": "16mm", "right": "16mm"},
-            )
-            browser.close()
-            return pdf_bytes
+                context = browser.new_context(java_script_enabled=True, offline=True)
+                page = context.new_page()
+
+                def _guard_route(route) -> None:
+                    if _is_allowed_browser_url(route.request.url, allowed_roots):
+                        route.continue_()
+                    else:
+                        route.abort("blockedbyclient")
+
+                page.route("**/*", _guard_route)
+                page.goto(html_path.resolve().as_uri(), wait_until="networkidle", timeout=60_000)
+                try:
+                    page.wait_for_timeout(300)
+                except Exception:
+                    pass
+                return page.pdf(
+                    format="A4",
+                    print_background=True,
+                    margin={"top": "18mm", "bottom": "18mm", "left": "16mm", "right": "16mm"},
+                )
+            finally:
+                if context is not None:
+                    try:
+                        context.close()
+                    except Exception:
+                        pass
+                try:
+                    browser.close()
+                except Exception:
+                    pass
 
 
 def unescape_markup(text: str) -> str:

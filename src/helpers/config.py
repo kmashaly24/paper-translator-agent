@@ -48,6 +48,7 @@ class Settings(BaseSettings):
     target_language: str = "ar"
     app_name: str = "paper-translator-agent"
     temp_dir: str = Field(default="tmp")
+    api_keys: str = ""
 
     metrics_enabled: bool = True
     metrics_path: str = "/metrics"
@@ -68,9 +69,15 @@ class Settings(BaseSettings):
     celery_broker_url: str = "redis://127.0.0.1:6379/0"
     celery_result_backend: str = "redis://127.0.0.1:6379/1"
     celery_task_always_eager: bool = False
+    celery_visibility_timeout_seconds: int = 21600
+    celery_task_soft_time_limit_seconds: int = 1800
+    celery_task_time_limit_seconds: int = 2100
+    worker_task_lease_seconds: int = 1800
 
     job_store_backend: str = "supabase"
     checkpointer_backend: str = "postgres"
+    db_pool_min_size: int = 1
+    db_pool_max_size: int = 10
 
     docling_parse_url: str = ""
     docling_parse_timeout_seconds: float = 300.0

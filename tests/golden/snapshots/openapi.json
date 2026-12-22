@@ -275,8 +275,10 @@
               ]
             ],
             "items": {
+              "maxLength": 200,
               "type": "string"
             },
+            "maxItems": 50,
             "title": "Custom Unknown Terms",
             "type": "array"
           },
@@ -289,8 +291,10 @@
               ]
             ],
             "items": {
+              "maxLength": 128,
               "type": "string"
             },
+            "maxItems": 200,
             "title": "Known Ids",
             "type": "array"
           },
@@ -302,8 +306,10 @@
               ]
             ],
             "items": {
+              "maxLength": 128,
               "type": "string"
             },
+            "maxItems": 200,
             "title": "Unknown Ids",
             "type": "array"
           }
@@ -341,6 +347,7 @@
             "examples": [
               "controlled_arabic"
             ],
+            "maxLength": 64,
             "minLength": 1,
             "title": "Style Id",
             "type": "string"

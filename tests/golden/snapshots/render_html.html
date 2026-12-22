@@ -2,8 +2,8 @@
 <html lang="ar" dir="rtl">
 <head>
   <meta charset="utf-8" />
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" />
-  <script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+  <link rel="stylesheet" href="file:///<ASSETS>/katex/katex.min.css" />
+  <script src="file:///<ASSETS>/katex/katex.min.js"></script>
   <style>
     @font-face {
       font-family: "Noto Naskh Arabic";
@@ -93,16 +93,16 @@
 <h2>الملخص</h2>
 <p>يحقق نموذج <bdi dir="ltr">Transformer</bdi> قيمة <bdi dir="ltr">28.4</bdi> <bdi dir="ltr">BLEU</bdi> على <bdi dir="ltr">WMT 2014</bdi> بعد <bdi dir="ltr">3.5</bdi> أيام على ثماني <bdi dir="ltr">GPUs</bdi> باستخدام <bdi dir="ltr">tensor2tensor</bdi> و <bdi dir="ltr">ConvS2S</bdi>.
 راجع <bdi dir="ltr">https://github.com/tensorflow/tensor2tensor</bdi> أو راسل <bdi dir="ltr">avaswani@google.com</bdi> للمزيد. القيمة <bdi dir="ltr">1,000,000</bdi> و <bdi dir="ltr">v2.1.0</bdi> و 8<bdi dir="ltr">xP100.</bdi></p>
-<div class="prereq-callout"><strong><bdi dir="ltr">GRU</bdi></strong><div>وحدة تكرارية ذات بوابات (<bdi dir="ltr">GRU</bdi>) تستخدم في المرمّز & تقلل التعقيد.</div></div>
+<div class="prereq-callout"><strong><bdi dir="ltr">GRU</bdi></strong><div>وحدة تكرارية ذات بوابات (<bdi dir="ltr">GRU</bdi>) تستخدم في المرمّز &amp; تقلل التعقيد.</div></div>
 
-<figure class="paper-figure"><img src="file:///<WORK_DIR>/fig_001.png" alt="{{FIG_001}}" /><figcaption>الشكل 1: <البنية> & المعمارية</figcaption></figure>
+<figure class="paper-figure"><img src="file:///<WORK_DIR>/fig_001.png" alt="{{FIG_001}}"><figcaption>الشكل 1: &lt;البنية&gt; &amp; المعمارية</figcaption></figure>
 
-<p>نلاحظ أن <bdi dir="ltr">k</bdi> &<bdi dir="ltr">lt</bdi>; <bdi dir="ltr">n</bdi> وأن <bdi dir="ltr">n</bdi> &<bdi dir="ltr">gt</bdi>; 0 دائماً، و <b> ليست وسماً، و &<bdi dir="ltr">lt</bdi>; مزدوجة الهروب. انظر <bdi dir="ltr">Table 1</bdi> في النص.</p>
-<figure class="paper-figure paper-table"><img src="file:///<WORK_DIR>/table_001.png" alt="{{TABLE_001}}" /><figcaption>الجدول 1: التعقيد</figcaption></figure>
+<p>نلاحظ أن <bdi dir="ltr">k</bdi> &amp;<bdi dir="ltr">lt</bdi>; <bdi dir="ltr">n</bdi> وأن <bdi dir="ltr">n</bdi> &amp;<bdi dir="ltr">gt</bdi>; 0 دائماً، و <b> ليست وسماً، و &amp;<bdi dir="ltr">lt</bdi>; مزدوجة الهروب. انظر <bdi dir="ltr">Table 1</bdi> في النص.</b></p><b>
+<figure class="paper-figure paper-table"><img src="file:///<WORK_DIR>/table_001.png" alt="{{TABLE_001}}"><figcaption>الجدول 1: التعقيد</figcaption></figure>
 
-<figure class="paper-figure paper-table"><table class="t"><tr><th><bdi dir="ltr">BLEU</bdi></th></tr><tr><td colspan="2"><bdi dir="ltr">28.4</bdi></td></tr></table><figcaption><bdi dir="ltr">Table 2</bdi>: <bdi dir="ltr">raw html</bdi></figcaption></figure>
+<figure class="paper-figure paper-table"><table class="t"><tbody><tr><th><bdi dir="ltr">BLEU</bdi></th></tr><tr><td colspan="2"><bdi dir="ltr">28.4</bdi></td></tr></tbody></table><figcaption><bdi dir="ltr">Table 2</bdi>: <bdi dir="ltr">raw html</bdi></figcaption></figure>
 
-<figure class="paper-math"><img src="file:///<WORK_DIR>/math_001.png" alt="{{MATH_001}}" /></figure>
+<figure class="paper-math"><img src="file:///<WORK_DIR>/math_001.png" alt="{{MATH_001}}"></figure>
 
 <p>المعادلة المضمنة <span class="math-inline" dir="ltr">a &lt; b $x</span> داخل السطر.</p>
 <p><span class="math-inline" dir="ltr">a &lt; b $x</span></p>
@@ -120,12 +120,12 @@
 </tr>
 </tbody>
 </table>
-<p><code>code_span(x)</code> و <strong>نص عريض</strong> و <em>مائل</em>.</p>
+<p><code>code_span(x)</code> و <strong>نص عريض</strong> و <em>مائل</em>.</p></b>
 <section class="references" dir="ltr" lang="en"><h2>المراجع (References)</h2>
 <p>[1] Jimmy Lei Ba, Jamie Ryan Kiros. Layer normalization. arXiv:1607.06450, 2016.</p>
 <p>[2] Dzmitry Bahdanau et al. Neural machine translation &amp; alignment.</p></section>
 <h2>تصورات الانتباه</h2>
-<figure class="paper-figure"><img src="file:///<WORK_DIR>/fig_002.png" alt="{{FIG_002}}" /><figcaption><bdi dir="ltr">Figure 2</bdi>: <bdi dir="ltr">Heads</bdi></figcaption></figure>
+<figure class="paper-figure"><img src="file:///<WORK_DIR>/fig_002.png" alt="{{FIG_002}}"><figcaption><bdi dir="ltr">Figure 2</bdi>: <bdi dir="ltr">Heads</bdi></figcaption></figure>
 
 <p>ملحق يذكر <bdi dir="ltr">Layer5</bdi> و <bdi dir="ltr">ByteNet</bdi>.</p>
 <script>

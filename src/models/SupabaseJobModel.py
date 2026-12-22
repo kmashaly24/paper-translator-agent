@@ -40,35 +40,56 @@ class SupabaseJobStore:
         return self._from_row(rows[0])
 
     def update(self, job_id: str, **fields: Any) -> JobRecord:
-        current = self.get(job_id)
-        if current is None:
-            raise KeyError(job_id)
-        if "cache" in fields and isinstance(fields["cache"], dict):
-            current.cache.update(fields.pop("cache"))
-        for key, value in fields.items():
-            setattr(current, key, value)
-        current.updated_at = _utcnow()
+        patch: dict[str, Any] = dict(fields)
+        if "cache" in patch and isinstance(patch["cache"], dict):
+            existing_cache = self._get_cache(job_id)
+            if existing_cache is None:
+                raise KeyError(job_id)
+            merged_cache = dict(existing_cache)
+            merged_cache.update(patch["cache"])
+            patch["cache"] = merged_cache
+        patch["updated_at"] = _utcnow()
         rows = self.client.request(
             "PATCH",
             "jobs",
             params={"job_id": f"eq.{job_id}"},
-            json=self._to_row(current),
+            json=patch,
             prefer="return=representation",
         )
-        return self._from_row(rows[0]) if rows else current
+        if not rows:
+            raise KeyError(job_id)
+        return self._from_row(rows[0])
+
+    def _get_cache(self, job_id: str) -> dict[str, Any] | None:
+        rows = self.client.request(
+            "GET",
+            "jobs",
+            params={"job_id": f"eq.{job_id}", "select": "cache"},
+        )
+        if not rows:
+            return None
+        return dict(rows[0].get("cache") or {})
 
     def cache_get(self, job_id: str, key: str) -> Any:
-        record = self.get(job_id)
-        if record is None:
+        cache = self._get_cache(job_id)
+        if cache is None:
             return None
-        return deepcopy(record.cache.get(key))
+        return deepcopy(cache.get(key))
 
     def cache_set(self, job_id: str, key: str, value: Any) -> None:
-        record = self.get(job_id)
-        if record is None:
+        cache = self._get_cache(job_id)
+        if cache is None:
             raise KeyError(job_id)
-        record.cache[key] = deepcopy(value)
-        self.update(job_id, cache=record.cache)
+        cache[key] = deepcopy(value)
+        rows = self.client.request(
+            "PATCH",
+            "jobs",
+            params={"job_id": f"eq.{job_id}"},
+            json={"cache": cache, "updated_at": _utcnow()},
+            prefer="return=representation",
+        )
+        if not rows:
+            raise KeyError(job_id)
 
     def record_asset(
         self,

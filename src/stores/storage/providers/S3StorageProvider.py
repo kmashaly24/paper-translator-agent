@@ -117,14 +117,18 @@ class StorageClient:
             raise StorageError(f"Failed to download {key}: {exc}") from exc
 
     def exists(self, key: str) -> bool:
+        return self.get_object_size(key) is not None
+
+    def get_object_size(self, key: str) -> int | None:
         self.validate_key(key)
         try:
-            self._client.head_object(Bucket=self.bucket, Key=key)
-            return True
+            response = self._client.head_object(Bucket=self.bucket, Key=key)
+            size = response.get("ContentLength")
+            return int(size) if size is not None else 0
         except ClientError as exc:
             code = str(exc.response.get("Error", {}).get("Code", ""))
             if code in {"404", "NoSuchKey", "NotFound", "404 Not Found"}:
-                return False
+                return None
             raise StorageError(f"Failed to check {key}: {exc}") from exc
 
     def generate_presigned_url(

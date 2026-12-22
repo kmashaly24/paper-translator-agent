@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
 from threading import Lock
 from typing import Any
 from uuid import uuid4
@@ -9,6 +10,25 @@ from uuid import uuid4
 from helpers.config import Settings
 from models.JobModel import _utcnow
 from models.BaseDataModel import SupabaseRestClient, SupabaseRestError
+
+
+def _parse_iso(ts: str | None) -> datetime | None:
+    if not ts:
+        return None
+    try:
+        dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+        return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+
+
+def _is_active_running(record: "WorkerTaskRecord", now: datetime, lease_seconds: int) -> bool:
+    if record.status != "running":
+        return False
+    ref = _parse_iso(record.updated_at) or _parse_iso(record.started_at)
+    if ref is None:
+        return True
+    return (now - ref).total_seconds() < lease_seconds
 
 
 @dataclass
@@ -46,9 +66,10 @@ class WorkerTaskRecord:
 
 
 class MemoryWorkerTaskStore:
-    def __init__(self) -> None:
+    def __init__(self, lease_seconds: int = 1800) -> None:
         self._tasks: dict[str, WorkerTaskRecord] = {}
         self._lock = Lock()
+        self.lease_seconds = max(1, lease_seconds)
 
     def get_by_key(self, idempotency_key: str) -> WorkerTaskRecord | None:
         with self._lock:
@@ -70,10 +91,14 @@ class MemoryWorkerTaskStore:
         celery_task_id: str | None = None,
     ) -> tuple[WorkerTaskRecord, bool]:
         with self._lock:
+            now_dt = datetime.now(timezone.utc)
+            now = now_dt.isoformat()
             existing = self._tasks.get(idempotency_key)
-            if existing and existing.status == "succeeded":
+            if existing and (
+                existing.status == "succeeded"
+                or _is_active_running(existing, now_dt, self.lease_seconds)
+            ):
                 return deepcopy(existing), True
-            now = _utcnow()
             if existing is None:
                 existing = WorkerTaskRecord(
                     id=uuid4().hex,
@@ -89,6 +114,12 @@ class MemoryWorkerTaskStore:
             existing.updated_at = now
             existing.error = None
             return deepcopy(existing), False
+
+    def reset_for_job(self, job_id: str) -> None:
+        with self._lock:
+            stale = [key for key, item in self._tasks.items() if item.job_id == job_id]
+            for key in stale:
+                self._tasks.pop(key, None)
 
     def mark_succeeded(self, idempotency_key: str, result: dict[str, Any] | None = None) -> None:
         self._finish(idempotency_key, "succeeded", result=result, error=None)
@@ -121,6 +152,7 @@ class MemoryWorkerTaskStore:
 class SupabaseWorkerTaskStore:
     def __init__(self, settings: Settings, client: SupabaseRestClient | None = None) -> None:
         self.client = client or SupabaseRestClient(settings)
+        self.lease_seconds = max(1, getattr(settings, "worker_task_lease_seconds", 1800))
 
     def get_by_key(self, idempotency_key: str) -> WorkerTaskRecord | None:
         rows = self.client.request(
@@ -148,10 +180,15 @@ class SupabaseWorkerTaskStore:
         idempotency_key: str,
         celery_task_id: str | None = None,
     ) -> tuple[WorkerTaskRecord, bool]:
+        now_dt = datetime.now(timezone.utc)
+        now = now_dt.isoformat()
+        stale_before = (now_dt - timedelta(seconds=self.lease_seconds)).isoformat()
         existing = self.get_by_key(idempotency_key)
-        if existing and existing.status == "succeeded":
+        if existing and (
+            existing.status == "succeeded"
+            or _is_active_running(existing, now_dt, self.lease_seconds)
+        ):
             return existing, True
-        now = _utcnow()
         if existing is None:
             payload = {
                 "job_id": job_id,
@@ -173,13 +210,23 @@ class SupabaseWorkerTaskStore:
                 return self._from_row(rows[0]), False
             except SupabaseRestError:
                 existing = self.get_by_key(idempotency_key)
-                if existing and existing.status == "succeeded":
+                if existing is None:
+                    raise
+                if existing.status == "succeeded" or _is_active_running(
+                    existing, now_dt, self.lease_seconds
+                ):
                     return existing, True
         assert existing is not None
         rows = self.client.request(
             "PATCH",
             "worker_tasks",
-            params={"idempotency_key": f"eq.{idempotency_key}"},
+            params={
+                "idempotency_key": f"eq.{idempotency_key}",
+                "or": (
+                    f"(status.eq.failed,status.eq.queued,"
+                    f"and(status.eq.running,updated_at.lt.{stale_before}))"
+                ),
+            },
             json={
                 "status": "running",
                 "celery_task_id": celery_task_id or existing.celery_task_id,
@@ -190,7 +237,17 @@ class SupabaseWorkerTaskStore:
             },
             prefer="return=representation",
         )
+        if not rows:
+            latest = self.get_by_key(idempotency_key) or existing
+            return latest, True
         return self._from_row(rows[0]), False
+
+    def reset_for_job(self, job_id: str) -> None:
+        self.client.request(
+            "DELETE",
+            "worker_tasks",
+            params={"job_id": f"eq.{job_id}"},
+        )
 
     def mark_succeeded(self, idempotency_key: str, result: dict[str, Any] | None = None) -> None:
         now = _utcnow()
@@ -247,4 +304,4 @@ class SupabaseWorkerTaskStore:
 def build_worker_task_store(settings: Settings):
     if (settings.job_store_backend or "memory").strip().lower() == "supabase":
         return SupabaseWorkerTaskStore(settings)
-    return MemoryWorkerTaskStore()
+    return MemoryWorkerTaskStore(lease_seconds=getattr(settings, "worker_task_lease_seconds", 1800))

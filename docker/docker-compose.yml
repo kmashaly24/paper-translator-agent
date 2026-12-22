@@ -63,7 +63,7 @@ services:
       redis:
         condition: service_healthy
     tmpfs:
-      - /app/tmp
+      - /app/tmp:mode=1777
     healthcheck:
       test: ["CMD-SHELL", "celery -A celery_app.celery_app inspect ping --timeout 5"]
       interval: 30s

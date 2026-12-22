@@ -32,6 +32,30 @@ RAW_TABLE_RE = re.compile(r"^\s*\|?(?:\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?\s*$"
 LITERAL_ESCAPE_RE = re.compile(r"(\\n\\n|\\\$|\$\\\$)")
 TRAILING_JSON_RE = re.compile(r'",\s*$')
 UNRESOLVED_RE = re.compile(r"\{\{(?:MATH|TABLE|FIG)_")
+_URL_OR_EMAIL_RE = re.compile(r"https?://\S+|\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b")
+_REF_SECTION_RE = re.compile(r"(?im)^#{1,3}\s*(?:references|bibliography|works cited)\b.*$", re.DOTALL)
+_DECIMAL_METRIC_RE = re.compile(r"(?<![A-Za-z0-9.])\d+\.\d+(?![A-Za-z0-9.])")
+
+
+def extract_source_numbers(source_md: str, *, max_items: int = 50) -> list[str]:
+    """Extract unique non-palindromic decimal numbers/metrics from paper body markdown."""
+    if not source_md:
+        return []
+    body = _REF_SECTION_RE.split(source_md, maxsplit=1)[0]
+    body = PLACEHOLDER_RE.sub(" ", body)
+    body = _URL_OR_EMAIL_RE.sub(" ", body)
+    seen: list[str] = []
+    seen_set: set[str] = set()
+    for match in _DECIMAL_METRIC_RE.finditer(body):
+        num = match.group(0)
+        left, right = num.split(".", 1)
+        if left == right or num in seen_set:
+            continue
+        seen_set.add(num)
+        seen.append(num)
+        if len(seen) >= max_items:
+            break
+    return seen
 
 
 @dataclass

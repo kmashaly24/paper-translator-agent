@@ -109,7 +109,7 @@ STRICT PRESERVATION RULES:
 - Copy every placeholder exactly as it appears in the source section.
 - Keep textual references such as "Table 1" or "Figure 2" as text. Never replace them with {{TABLE_001}} or {{FIG_001}}.
 - NEVER translate or rewrite citations such as [1] or [2, 5].
-- NEVER rewrite numbers, scores, or units. Keep 28.4, 41.8, 3.5 exactly.
+- NEVER rewrite numbers, decimals, metrics, scores, percentages, or units. Preserve every numeric value exactly as written in the source.
 - NEVER translate technical acronyms: GPU/GPUs, RNN, BLEU, TFLOPS, CPU, NLP tokens used as acronyms.
 - Do not emit [Image Placeholder: ...] or raw LaTeX. Math/tables/figures are already placeholders.
 - Do not inject prerequisite explanations. The pipeline adds those separately.

@@ -14,7 +14,6 @@ from helpers.config import Settings
 from models.enums import StorageEnum
 from stores.storage.providers.S3StorageProvider import OBJECT_PART_RE
 from stores.storage.StorageInterface import StorageProtocol
-from utils.domain_overrides import HEADING_REWRITES
 from utils.markdown_sections import HEADING_RE, REF_HEADING_RE
 from utils.placeholders import fig_token, math_token, table_token
 from utils.temp_cleanup import cleanup_temp_dir
@@ -299,8 +298,6 @@ def map_structured_items(items: list[dict[str, Any]]) -> dict[str, Any]:
     markdown = "\n\n".join(part for part in markdown_parts if str(part).strip()).strip() + "\n"
     markdown = share_figure_captions(markdown, figure_manifest)
     markdown = number_reference_entries(markdown)
-    for source_heading, target_heading in HEADING_REWRITES:
-        markdown = markdown.replace(source_heading, target_heading)
     return {
         "markdown": markdown,
         "media_files": media_files,

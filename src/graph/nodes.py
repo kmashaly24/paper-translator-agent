@@ -30,7 +30,6 @@ from routes.schemes.hitl import PrerequisiteResumeRequest, StyleResumeRequest
 from routes.schemes.prerequisites import PrerequisiteCategory, PrerequisiteItem
 from routes.schemes.styles import StyleVariant
 from stores.llm.templates.translator import render_caption_translation
-from utils.domain_overrides import DEFAULT_QA_SOURCE_NUMBERS
 from utils.enrichment import inject_prerequisite_explanations
 from utils.markdown_sections import HEADING_RE, is_short_heading_text
 from utils.parallel import assign_prerequisites_to_sections, gather_indexed
@@ -42,7 +41,7 @@ from utils.placeholders import (
     unescape_llm_text,
 )
 from utils.prerequisite_filter import slugify
-from utils.qa_validator import QAValidator, contains_cjk, strip_cjk
+from utils.qa_validator import QAValidator, contains_cjk, extract_source_numbers, strip_cjk
 from utils.terminology import preserve_technical_terms
 
 
@@ -418,7 +417,7 @@ def render_pdf_and_upload(state: TranslatorState, runtime: Runtime) -> dict[str,
         state.get("translated_md") or "",
         figure_manifest=state.get("figure_manifest") or [],
         table_manifest=state.get("table_manifest") or [],
-        source_numbers=list(DEFAULT_QA_SOURCE_NUMBERS),
+        source_numbers=extract_source_numbers(state.get("source_md") or ""),
     )
     pdf_bytes = runtime.pdf_renderer.render(
         job_id,

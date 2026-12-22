@@ -13,7 +13,6 @@ import nh3
 from helpers.async_utils import run_async
 from helpers.config import Settings
 from stores.storage.StorageInterface import StorageProtocol
-from utils.domain_overrides import PAPER_SPECIFIC_BIDI_PATTERNS
 from utils.enrichment import PREREQ_BLOCK_RE
 from utils.placeholders import (
     PLACEHOLDER_RE,
@@ -519,8 +518,9 @@ def split_references_and_appendix(references_md: str) -> tuple[str, str]:
 _BIDI_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"https?://[^\s<]+"),
     re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}"),
-    *PAPER_SPECIFIC_BIDI_PATTERNS,
+    re.compile(r"\b[A-Z]{2,}[A-Za-z0-9\-]*\s+\d{2,4}\b"),
     re.compile(r"[A-Za-z][A-Za-z0-9._\-]*\d+[A-Za-z0-9._\-]*"),
+    re.compile(r"\b(?:[A-Z]+[a-z]+[A-Z][A-Za-z0-9]*|[A-Z]{2,}s?)\b"),
     re.compile(r"\d+[A-Za-z]+"),
     re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?"),
     re.compile(r"\d+(?:\.\d+)+"),

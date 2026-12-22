@@ -763,6 +763,7 @@ _BIDI_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"(?<![A-Za-z])[A-Za-z][A-Za-z0-9_]*\([A-Za-z0-9_.,+\-*/^·×\s()=]+\)"),
     re.compile(r"(?<![A-Za-z/])[A-Za-z][A-Za-z0-9_/]*\s*=\s*[0-9][A-Za-z0-9._\-^]*(?<![.])"),
     re.compile(r"\b[A-Z]{2,}[A-Za-z0-9\-]*\s+\d{2,4}\b"),
+    re.compile(r"(?<![A-Za-z0-9])[A-Za-z][A-Za-z0-9._\-]*(?:\s+[A-Za-z0-9][A-Za-z0-9._\-]*)+(?<![.,;:!?])"),
     re.compile(r"[A-Za-z][A-Za-z0-9._\-]*\d+[A-Za-z0-9._\-]*"),
     re.compile(r"\b(?:[A-Z]+[a-z]+[A-Z][A-Za-z0-9]*|[A-Z]{2,}s?)\b"),
     re.compile(r"\d+[A-Za-z]+"),

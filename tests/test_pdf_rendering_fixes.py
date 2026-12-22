@@ -811,3 +811,137 @@ def test_fix13_unknown_prerequisites_always_injected_once_and_survive_nh3(tmp_pa
     assert "Residual Connection" in final_html
     assert "Sinusoidal Positional Encoding" in final_html
     assert "rouge" in final_html
+
+
+# --- 14. Unmatched custom prerequisites fall back to first body section, never authors/title ---
+
+
+def test_fix14_unmatched_custom_prerequisite_falls_back_to_first_body_section_not_authors() -> None:
+    from routes.schemes.prerequisites import PrerequisiteCategory, PrerequisiteItem
+    from utils.parallel import assign_prerequisites_to_sections
+
+    custom = [
+        PrerequisiteItem(
+            id="custom_rouge",
+            name="rouge",
+            category=PrerequisiteCategory.domain_technique,
+            evidence_quote="rouge",
+            why_needed="Custom reader term.",
+        )
+    ]
+
+    # Case A: Preamble + Title/Authors (level 1 or 2) + Abstract + 1 Introduction
+    sections_with_abstract = [
+        {"title": "Preamble", "markdown": "Permission notice.", "skip_translation": False},
+        {
+            "title": "Paper Title",
+            "markdown": "# Paper Title\n\nAlice Smith alice@example.com Bob Jones bob@example.org",
+            "skip_translation": False,
+        },
+        {"title": "Abstract", "markdown": "# Abstract\n\nSummary text.", "skip_translation": False},
+        {"title": "1 Introduction", "markdown": "# 1 Introduction\n\nBody text.", "skip_translation": False},
+        {"title": "2 Method", "markdown": "# 2 Method\n\nMore text.", "skip_translation": False},
+    ]
+    assigned_a = assign_prerequisites_to_sections(sections_with_abstract, custom)
+    assert assigned_a == {3: ["rouge"]}
+
+    # Case B: No Abstract — Title/Authors with emails followed by numbered Introduction
+    sections_no_abstract = [
+        {
+            "title": "Paper Title",
+            "markdown": "## Paper Title\n\nAlice Smith alice@example.com",
+            "skip_translation": False,
+        },
+        {"title": "1 Introduction", "markdown": "## 1 Introduction\n\nBody text.", "skip_translation": False},
+        {"title": "2 Method", "markdown": "## 2 Method\n\nMore text.", "skip_translation": False},
+    ]
+    assigned_b = assign_prerequisites_to_sections(sections_no_abstract, custom)
+    assert assigned_b == {1: ["rouge"]}
+
+
+# --- 15. Caption translation retries once when LLM echoes untranslated English ---
+
+
+def test_fix15_caption_translation_retries_when_llm_echoes_untranslated_english(tmp_path: Path) -> None:
+    from graph.nodes import _translate_captions
+    from helpers.runtime import build_runtime
+    from models.JobModel import JobStore
+
+    class _EchoOnceProvider:
+        def __init__(self) -> None:
+            self.calls: list[dict[str, Any]] = []
+
+        async def generate_text_async(
+            self, prompt: str, *, quality: bool = False, temperature: float = 0.1
+        ) -> str:
+            self.calls.append({"prompt": prompt, "quality": quality, "temperature": temperature})
+            if len(self.calls) == 1:
+                return "Table 3: Variations on the Transformer architecture."
+            return "الجدول 3: تنويعات على بنية المُحوِّل."
+
+    class _DummyLLM:
+        def __init__(self, provider: Any) -> None:
+            self.provider = provider
+
+    provider = _EchoOnceProvider()
+    settings = _settings(tmp_path)
+    runtime = build_runtime(
+        settings,
+        job_store=JobStore(),
+        storage=FakeStorage(),
+        llm=_DummyLLM(provider),  # type: ignore[arg-type]
+    )
+    translated = _translate_captions(
+        [{"table_id": "table_003", "caption": "Table 3: Variations on the Transformer architecture."}],
+        runtime,
+    )
+    assert len(provider.calls) == 2
+    assert provider.calls[1]["temperature"] == 0.0
+    assert "الجدول 3" in translated[0]["caption_ar"]
+
+
+# --- 16. Multi-word English phrases in BiDi and figure-adjacent diagram label suppression ---
+
+
+def test_fix16_bidi_multiword_english_phrases_and_adjacent_figure_label_suppression(tmp_path: Path) -> None:
+    renderer = PdfRenderer(_settings(tmp_path), FakeStorage())
+    md = (
+        ":::prereq[BLEU Score]\n"
+        "مقياس لتقييم الترجمة الآلية (BLEU Score).\n"
+        ":::\n\n"
+        "يستخدم Extended Neural GPU و NVIDIA P100 كما في Figure 1 و Table 2 و Section 22.\n"
+    )
+    final_html = renderer._to_html(md, work_dir=tmp_path)
+    # Multi-word phrases with acronyms must stay in ONE <bdi dir="ltr"> so RTL never flips them!
+    assert '<bdi dir="ltr">BLEU Score</bdi>' in final_html
+    assert '<bdi dir="ltr">BLEU</bdi> <bdi dir="ltr">Score</bdi>' not in final_html
+    assert '<bdi dir="ltr">Extended Neural GPU</bdi>' in final_html
+    assert '<bdi dir="ltr">NVIDIA P100</bdi>' in final_html
+    for ref in ("Figure 1", "Table 2", "Section 22"):
+        assert f'<bdi dir="ltr">{ref}</bdi>' in final_html
+
+    # Short diagram title/label sitting right on the figure's top edge is suppressed while caption stays.
+    mapped = map_structured_items(
+        [
+            {
+                "type": "figure",
+                "self_ref": "#/pictures/4",
+                "caption": "Figure 4: Attention heads.",
+                "page": 14,
+                "bbox": [121.0, 186.0, 502.0, 621.0],
+            },
+            # Short label right above/touching the figure bbox margin -> dropped
+            {"type": "text", "text": "Input-Input Layer5", "page": 14, "bbox": [240.0, 624.0, 380.0, 638.0]},
+            {"type": "caption", "text": "Figure 4: Attention heads.", "page": 14, "bbox": [108.0, 140.0, 504.0, 175.0]},
+            # Body paragraph far below -> kept
+            {
+                "type": "text",
+                "text": "The attention heads capture long-range syntactic dependencies.",
+                "page": 14,
+                "bbox": [108.0, 80.0, 504.0, 120.0],
+            },
+        ]
+    )
+    assert "Input-Input Layer5" not in mapped["markdown"]
+    assert "The attention heads capture long-range syntactic dependencies." in mapped["markdown"]
+    assert mapped["figure_manifest"][0]["caption"] == "Figure 4: Attention heads."

@@ -522,6 +522,13 @@ def _glossary_source_excerpt(markdown: str, sections: list[dict[str, Any]]) -> s
     return "\n".join(headings + [abstract or markdown[:2000]])
 
 
+_HAS_ARABIC_RE = re.compile(r"[\u0600-\u06FF]")
+_ARABIC_CAPTION_RETRY_SUFFIX = (
+    "\n\nSTRICT: Translate the ENTIRE caption above into Arabic. "
+    "Do NOT return untranslated English."
+)
+
+
 def _fallback_caption_ar(caption: str) -> str:
     match = re.match(r"(?i)(figure|table)\s*(\d+)\s*[:.\-]?\s*(.*)", caption)
     kind = "الشكل" if match and match.group(1).lower().startswith("fig") else "الجدول"
@@ -534,44 +541,59 @@ def _translate_captions(items: list[dict[str, Any]], runtime: Runtime) -> list[d
     if not items:
         return []
     provider = getattr(runtime.llm, "provider", None)
+    needs_arabic = (runtime.settings.target_language or "ar").strip().lower().startswith("ar")
+
+    async def _call_text(prov: Any, prompt: str, *, quality: bool, temperature: float) -> str:
+        if hasattr(prov, "generate_text_async"):
+            return str(
+                await prov.generate_text_async(
+                    prompt,
+                    quality=quality,
+                    temperature=temperature,
+                )
+            )
+        return str(
+            await asyncio.to_thread(
+                prov.generate_text,
+                prompt,
+                quality=quality,
+                temperature=temperature,
+            )
+        )
 
     async def translate_one(item: dict[str, Any]) -> dict[str, Any]:
         caption = (item.get("caption") or "").strip()
         caption_ar = ""
         if caption:
-            caption_ar = _fallback_caption_ar(caption)
+            fallback_ar = _fallback_caption_ar(caption)
+            caption_ar = fallback_ar
             if provider is not None:
                 prompt = render_caption_translation(caption)
                 try:
-                    if hasattr(provider, "generate_text_async"):
-                        first = await provider.generate_text_async(
-                            prompt,
-                            quality=False,
-                            temperature=runtime.settings.llm_temperature,
-                        )
-                    else:
-                        first = await asyncio.to_thread(
-                            provider.generate_text,
-                            prompt,
-                            quality=False,
-                            temperature=runtime.settings.llm_temperature,
-                        )
-                    caption_ar = first.strip() or caption_ar
+                    first = await _call_text(
+                        provider,
+                        prompt,
+                        quality=False,
+                        temperature=runtime.settings.llm_temperature,
+                    )
+                    caption_ar = first.strip() or fallback_ar
                     if contains_cjk(caption_ar):
-                        if hasattr(provider, "generate_text_async"):
-                            retried = await provider.generate_text_async(
-                                prompt,
-                                quality=False,
-                                temperature=0.0,
-                            )
-                        else:
-                            retried = await asyncio.to_thread(
-                                provider.generate_text,
-                                prompt,
-                                quality=False,
-                                temperature=0.0,
-                            )
+                        retried = await _call_text(
+                            provider, prompt, quality=False, temperature=0.0
+                        )
                         caption_ar = retried.strip() or caption_ar
+                    elif needs_arabic and not _HAS_ARABIC_RE.search(caption_ar):
+                        retried = await _call_text(
+                            provider,
+                            prompt + _ARABIC_CAPTION_RETRY_SUFFIX,
+                            quality=True,
+                            temperature=0.0,
+                        )
+                        retried_clean = strip_cjk(retried.strip())
+                        if retried_clean and _HAS_ARABIC_RE.search(retried_clean):
+                            caption_ar = retried_clean
+                        else:
+                            caption_ar = fallback_ar
                     caption_ar = strip_cjk(caption_ar)
                 except Exception:
                     pass

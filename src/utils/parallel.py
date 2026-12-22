@@ -60,25 +60,58 @@ def assign_prerequisites_to_sections(
     return assigned
 
 
+_EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
+_NUMBERED_SECTION_RE = re.compile(r"^\d+(?:\.\d+)*\b")
+_BODY_INTRO_TITLES = {"introduction", "background", "overview", "motivation", "related work"}
+
+
+def _looks_like_frontmatter(section: dict[str, Any]) -> bool:
+    title = str(section.get("title") or "").strip().lower()
+    md = str(section.get("markdown") or "").strip()
+    if title in {"abstract", "preamble", "document", "title", "authors"}:
+        return True
+    if _EMAIL_RE.search(md):
+        return True
+    return False
+
+
 def _first_body_section_index(sections: list[dict[str, Any]]) -> int:
-    # Prefer the first real body section (skipping title/author blocks, preamble, and abstract).
+    """Return the first body section after title/authors/abstract metadata."""
+    # 1. If an Abstract section exists, pick the first non-skipped section after it.
+    abstract_idx = next(
+        (
+            i
+            for i, sec in enumerate(sections)
+            if str(sec.get("title") or "").strip().lower() == "abstract"
+        ),
+        None,
+    )
+    if abstract_idx is not None:
+        for index in range(abstract_idx + 1, len(sections)):
+            if not sections[index].get("skip_translation") and not _looks_like_frontmatter(
+                sections[index]
+            ):
+                return index
+
+    # 2. Otherwise prefer the first numbered section or standard intro/body heading.
     for index, section in enumerate(sections):
-        if section.get("skip_translation"):
+        if section.get("skip_translation") or _looks_like_frontmatter(section):
             continue
-        title = str(section.get("title") or "").strip().lower()
-        md = str(section.get("markdown") or "").strip()
-        if title in {"abstract", "preamble", "document"}:
-            continue
-        if md.startswith("# ") and not md.startswith("## "):
-            continue
-        return index
-    for index, section in enumerate(sections):
-        if section.get("skip_translation"):
-            continue
-        title = str(section.get("title") or "").strip().lower()
-        if title in {"abstract", "preamble", "document"}:
-            continue
-        return index
+        title = str(section.get("title") or "").strip()
+        if _NUMBERED_SECTION_RE.match(title) or title.lower() in _BODY_INTRO_TITLES:
+            return index
+
+    # 3. Otherwise pick the first non-frontmatter body section (skipping index 0 if later body exists).
+    non_frontmatter = [
+        index
+        for index, section in enumerate(sections)
+        if not section.get("skip_translation") and not _looks_like_frontmatter(section)
+    ]
+    if len(non_frontmatter) > 1 and non_frontmatter[0] == 0:
+        return non_frontmatter[1]
+    if non_frontmatter:
+        return non_frontmatter[0]
+
     for index, section in enumerate(sections):
         if not section.get("skip_translation"):
             return index

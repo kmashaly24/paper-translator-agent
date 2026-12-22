@@ -197,6 +197,10 @@ def _bbox_inside_ratio(
     return (inter_w * inter_h) / area
 
 
+_CAPTION_TEXT_RE = re.compile(r"^\s*(?:Figures?|Figs?\.|Tables?|Tabs?\.)\s*\d+", re.IGNORECASE)
+_NUMBERED_HEADING_TEXT_RE = re.compile(r"^\s*\d+(?:\.\d+)*\s+")
+
+
 def _item_belongs_to_figure(
     item: dict[str, Any],
     figure_refs: set[str],
@@ -210,9 +214,25 @@ def _item_belongs_to_figure(
     page = int(item.get("page") or 0)
     bbox = _normalize_bbox(item.get("bbox"))
     if page and bbox:
+        text = str(item.get("text") or "").strip()
+        is_short_label = (
+            bool(text)
+            and len(text) <= 40
+            and not _CAPTION_TEXT_RE.match(text)
+            and not _NUMBERED_HEADING_TEXT_RE.match(text)
+            and not re.search(r"[.?!:؛؟]$", text)
+        )
+        ix0, iy0, ix1, iy1 = bbox
         for fig_box in figure_boxes_by_page.get(page, ()):
             if _bbox_inside_ratio(bbox, fig_box) >= 0.5:
                 return True
+            if is_short_label:
+                fx0, fy0, fx1, fy1 = fig_box
+                # Suppress short diagram titles/axis labels sitting directly on the figure's top/bottom margin.
+                horiz_aligned = ix0 >= fx0 - 30.0 and ix1 <= fx1 + 30.0
+                vert_adjacent = iy0 >= fy0 - 24.0 and iy1 <= fy1 + 24.0
+                if horiz_aligned and vert_adjacent:
+                    return True
     return False
 
 

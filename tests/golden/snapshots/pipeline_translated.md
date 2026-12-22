@@ -10,14 +10,6 @@
 
 [ar] Recurrent neural networks, long short-term memory [13] and gated recurrent [7] neural networks in particular, have been firmly established as state of the art approaches in sequence modeling and transduction problems such as language modeling and machine translation [35, 2, 5]. We train a GRU encoder with InfoNCE Loss.
 
-:::prereq[d_k]
-شرح d_k المبسط.
-:::
-
-:::prereq[RMSNorm]
-شرح RMSNorm المبسط.
-:::
-
 :::prereq[InfoNCE Loss]
 هذا المصطلح ضروري لفهم هذا الموضع من الورقة: Training objective. (InfoNCE Loss)
 :::
@@ -47,6 +39,14 @@ See Table 1 inline.
 ### [ar] 2.1 Attention
 
 [ar] We compute the attention function on a set of queries.
+
+:::prereq[d_k]
+شرح d_k المبسط.
+:::
+
+:::prereq[RMSNorm]
+شرح RMSNorm المبسط.
+:::
 
 {{MATH_004}}
 

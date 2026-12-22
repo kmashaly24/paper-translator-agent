@@ -328,16 +328,25 @@ class PdfRenderer:
         math_manifest: list[dict],
         local_assets: dict[str, Path] | None = None,
     ) -> str:
-        figures = {item.get("placeholder"): item for item in figure_manifest}
-        tables = {item.get("placeholder"): item for item in table_manifest}
-        maths = {item.get("placeholder"): item for item in math_manifest}
-        media_by_placeholder = {item.get("placeholder"): item for item in media}
+        figures = {item.get("placeholder"): item for item in figure_manifest if item.get("placeholder")}
+        tables = {item.get("placeholder"): item for item in table_manifest if item.get("placeholder")}
+        maths = {item.get("placeholder"): item for item in math_manifest if item.get("placeholder")}
+        figure_media = {
+            item.get("placeholder"): item
+            for item in media
+            if item.get("placeholder") and (item.get("kind") or "figure") == "figure"
+        }
+        table_media = {
+            item.get("placeholder"): item
+            for item in media
+            if item.get("placeholder") and item.get("kind") == "table"
+        }
 
         def replace(match: re.Match[str]) -> str:
             token = match.group(0)
             kind = match.group(1)
             if kind == "FIG":
-                item = figures.get(token) or media_by_placeholder.get(token) or {}
+                item = figures.get(token) or figure_media.get(token) or {}
                 key = item.get("key")
                 if not key:
                     return ""
@@ -353,7 +362,7 @@ class PdfRenderer:
                     local_assets=local_assets,
                 )
             if kind == "TABLE":
-                item = tables.get(token) or media_by_placeholder.get(token) or {}
+                item = tables.get(token) or table_media.get(token) or {}
                 caption = html.escape(item.get("caption_ar") or item.get("caption") or "")
                 key = item.get("key")
                 caption_html = f"<figcaption>{caption}</figcaption>" if caption else ""

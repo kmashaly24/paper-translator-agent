@@ -165,6 +165,57 @@ def _math_manifest_entry(
     }
 
 
+def _normalize_bbox(raw: Any) -> tuple[float, float, float, float] | None:
+    if isinstance(raw, (list, tuple)) and len(raw) == 4:
+        try:
+            x0, y0, x1, y1 = (float(v) for v in raw)
+        except (TypeError, ValueError):
+            return None
+        return (min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1))
+    if isinstance(raw, dict):
+        keys = ("l", "t", "r", "b")
+        if all(k in raw for k in keys):
+            try:
+                x0, y0, x1, y1 = (float(raw[k]) for k in keys)
+            except (TypeError, ValueError):
+                return None
+            return (min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1))
+    return None
+
+
+def _bbox_inside_ratio(
+    inner: tuple[float, float, float, float],
+    outer: tuple[float, float, float, float],
+) -> float:
+    ix0, iy0, ix1, iy1 = inner
+    ox0, oy0, ox1, oy1 = outer
+    area = max(0.0, ix1 - ix0) * max(0.0, iy1 - iy0)
+    if area <= 0.0:
+        return 0.0
+    inter_w = max(0.0, min(ix1, ox1) - max(ix0, ox0))
+    inter_h = max(0.0, min(iy1, oy1) - max(iy0, oy0))
+    return (inter_w * inter_h) / area
+
+
+def _item_belongs_to_figure(
+    item: dict[str, Any],
+    figure_refs: set[str],
+    figure_boxes_by_page: dict[int, list[tuple[float, float, float, float]]],
+) -> bool:
+    parent = item.get("parent") or item.get("parent_ref")
+    if isinstance(parent, dict):
+        parent = parent.get("$ref") or parent.get("self_ref")
+    if isinstance(parent, str) and parent.strip() and parent.strip() in figure_refs:
+        return True
+    page = int(item.get("page") or 0)
+    bbox = _normalize_bbox(item.get("bbox"))
+    if page and bbox:
+        for fig_box in figure_boxes_by_page.get(page, ()):
+            if _bbox_inside_ratio(bbox, fig_box) >= 0.5:
+                return True
+    return False
+
+
 def map_structured_items(items: list[dict[str, Any]]) -> dict[str, Any]:
     """Turn ordered Docling-like items into Markdown, placeholders, and manifests."""
     markdown_parts: list[str] = []
@@ -177,12 +228,29 @@ def map_structured_items(items: list[dict[str, Any]]) -> dict[str, Any]:
     math_index = 0
     skip_caption_texts: set[str] = set()
 
+    figure_refs: set[str] = set()
+    figure_boxes_by_page: dict[int, list[tuple[float, float, float, float]]] = {}
+    for item in items:
+        if str(item.get("type") or "").strip().lower() != "figure":
+            continue
+        self_ref = str(item.get("self_ref") or item.get("id") or "").strip()
+        if self_ref:
+            figure_refs.add(self_ref)
+        page = int(item.get("page") or 0)
+        norm_bbox = _normalize_bbox(item.get("bbox"))
+        if page and norm_bbox:
+            figure_boxes_by_page.setdefault(page, []).append(norm_bbox)
+
     for item in items:
         item_type = str(item.get("type") or "text")
         text = str(item.get("text") or "").strip()
         if should_drop_structured_item(item_type, text):
             continue
         if item_type == "caption" and _caption_already_attached(text, skip_caption_texts):
+            continue
+        if item_type not in {"figure", "table", "caption", "formula"} and _item_belongs_to_figure(
+            item, figure_refs, figure_boxes_by_page
+        ):
             continue
 
         page = int(item.get("page") or 0)
@@ -615,55 +683,114 @@ def _materialize_remote_assets(
 
     raw_doc = payload.get("document")
     document: dict[str, Any] = raw_doc if isinstance(raw_doc, dict) else {}
-    for collection_name, kind in (("pictures", "figure"), ("figures", "figure"), ("tables", "table")):
-        items = payload.get(collection_name) or document.get(collection_name) or []
-        for item in items:
-            if not isinstance(item, dict):
-                continue
+
+    # 1. Process figures/pictures in 1-to-1 lockstep with <!-- image --> slots (no alias double-iteration).
+    raw_pictures = (
+        payload.get("pictures")
+        or payload.get("figures")
+        or document.get("pictures")
+        or document.get("figures")
+        or []
+    )
+    for item in raw_pictures:
+        if not isinstance(item, dict):
+            continue
+        data = _image_bytes_from_item(item)
+        caption = str(item.get("caption") or "").strip()
+        page = int(item.get("page") or 0)
+        if data:
+            token = add_figure(data, caption, page)
+            if IMAGE_COMMENT_RE.search(markdown):
+                markdown = IMAGE_COMMENT_RE.sub(token, markdown, count=1)
+            elif token not in markdown:
+                markdown += f"\n\n{token}\n"
+        elif IMAGE_COMMENT_RE.search(markdown):
+            # Consume the corresponding comment slot so subsequent pictures never shift into it.
+            markdown = IMAGE_COMMENT_RE.sub("", markdown, count=1)
+
+    # 2. Process tables in 1-to-1 lockstep with Markdown pipe table slots (content-aware, zero index drift).
+    raw_tables = [
+        item for item in (payload.get("tables") or document.get("tables") or []) if isinstance(item, dict)
+    ]
+    if raw_tables:
+        md_matches = list(MD_TABLE_BLOCK_RE.finditer(markdown))
+        slot_replacements: dict[int, str] = {}
+        appended_tokens: list[str] = []
+        used_slots: set[int] = set()
+
+        for slot_idx, item in enumerate(raw_tables):
             data = _image_bytes_from_item(item)
             caption = str(item.get("caption") or "").strip()
             page = int(item.get("page") or 0)
-            if kind == "figure" and data:
-                token = add_figure(data, caption, page)
-                if IMAGE_COMMENT_RE.search(markdown):
-                    markdown = IMAGE_COMMENT_RE.sub(token, markdown, count=1)
-                elif token not in markdown:
-                    markdown += f"\n\n{token}\n"
-            elif kind == "table":
-                index = len(tables) + 1
-                token = table_token(index)
-                image_name = ""
-                if data:
-                    image_name = f"table_{index:03d}.png"
-                    path = image_dir / image_name
-                    path.write_bytes(data)
-                    media.append(
-                        _media_entry(
-                            path=path,
-                            kind=StorageEnum.TABLE.value,
-                            page=page,
-                            caption=caption,
-                            bbox=[],
-                            placeholder=token,
-                            image_id=f"table_{index:03d}",
-                            image_name=image_name,
-                        )
-                    )
-                tables.append(
-                    _table_manifest_entry(
-                        index=index,
-                        token=token,
+            html_str = str(item.get("html") or "").strip()
+            if not data and not html_str:
+                # Empty/skipped table item: reserve its slot so later tables never shift backward.
+                if slot_idx < len(md_matches):
+                    used_slots.add(slot_idx)
+                continue
+
+            index = len(tables) + 1
+            token = table_token(index)
+            image_name = ""
+            if data:
+                image_name = _safe_image_filename(item.get("image_name"), "table", index)
+                path = image_dir / image_name
+                path.write_bytes(data)
+                media.append(
+                    _media_entry(
+                        path=path,
+                        kind=StorageEnum.TABLE.value,
                         page=page,
                         caption=caption,
-                        html=str(item.get("html") or ""),
-                        image_name=image_name,
                         bbox=[],
+                        placeholder=token,
+                        image_id=f"table_{index:03d}",
+                        image_name=image_name,
                     )
                 )
-                if MD_TABLE_BLOCK_RE.search(markdown):
-                    markdown = MD_TABLE_BLOCK_RE.sub(f"{token}\n\n", markdown, count=1)
-                elif token not in markdown:
-                    markdown += f"\n\n{token}\n"
+            tables.append(
+                _table_manifest_entry(
+                    index=index,
+                    token=token,
+                    page=page,
+                    caption=caption,
+                    html=html_str,
+                    image_name=image_name,
+                    bbox=[],
+                )
+            )
+
+            target_slot: int | None = None
+            if html_str and md_matches:
+                plain_html = re.sub(r"<[^>]+>", " ", html_str)
+                html_tokens = {tok.lower() for tok in _TOKEN_RE.findall(plain_html)}
+                best_score = 0.0
+                for idx, m in enumerate(md_matches):
+                    if idx in used_slots:
+                        continue
+                    md_tokens = {tok.lower() for tok in _TOKEN_RE.findall(m.group(0))}
+                    if html_tokens and md_tokens:
+                        denom = min(len(html_tokens), len(md_tokens))
+                        score = len(html_tokens & md_tokens) / denom if denom else 0.0
+                        if score > best_score:
+                            best_score = score
+                            target_slot = idx
+                if best_score < 0.35:
+                    target_slot = None
+            if target_slot is None and slot_idx < len(md_matches) and slot_idx not in used_slots:
+                target_slot = slot_idx
+
+            if target_slot is not None:
+                used_slots.add(target_slot)
+                slot_replacements[target_slot] = f"{token}\n\n"
+            elif token not in markdown:
+                appended_tokens.append(token)
+
+        for slot_idx in sorted(slot_replacements, reverse=True):
+            m = md_matches[slot_idx]
+            markdown = markdown[: m.start()] + slot_replacements[slot_idx] + markdown[m.end() :]
+        for token in appended_tokens:
+            markdown += f"\n\n{token}\n"
     return markdown, media, figures, tables, maths
 
 
@@ -781,44 +908,112 @@ def _smart_clip_rect(
     return clip
 
 
-def _extract_pdf_visual_regions(
-    pymupdf: Any, doc: Any
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Extract figure (raster + vector) and table bounding regions across all pages in reading order."""
-    figure_regions: list[dict[str, Any]] = []
+def _detect_booktabs_tables(pymupdf: Any, page: Any) -> list[Any]:
+    """Detect academic horizontal-rule (booktabs) tables via aligned wide horizontal line groups."""
+    hlines: list[Any] = []
+    for drawing in page.get_drawings():
+        rect = drawing.get("rect")
+        if rect is None:
+            continue
+        if rect.height <= 3.0 and rect.width >= 100.0:
+            hlines.append(pymupdf.Rect(rect))
+    if len(hlines) < 2:
+        return []
+
+    hlines.sort(key=lambda r: (float(r.y0), float(r.x0)))
+    groups: list[list[Any]] = []
+    for rect in hlines:
+        placed = False
+        for group in groups:
+            gx0 = min(float(x.x0) for x in group)
+            gx1 = max(float(x.x1) for x in group)
+            last_y1 = max(float(x.y1) for x in group)
+            if abs(float(rect.x0) - gx0) <= 45.0 and abs(float(rect.x1) - gx1) <= 45.0 and (float(rect.y0) - last_y1) <= 220.0:
+                group.append(rect)
+                placed = True
+                break
+        if not placed:
+            groups.append([rect])
+
+    bboxes: list[Any] = []
+    for group in groups:
+        if len(group) < 2:
+            continue
+        bbox = pymupdf.Rect(
+            min(float(x.x0) for x in group),
+            min(float(x.y0) for x in group),
+            max(float(x.x1) for x in group),
+            max(float(x.y1) for x in group),
+        )
+        if bbox.width >= 100.0 and bbox.height >= 25.0:
+            bboxes.append(bbox)
+    return bboxes
+
+
+def _extract_pdf_table_candidates(pymupdf: Any, doc: Any) -> list[dict[str, Any]]:
+    """Collect candidate table bounding regions across all pages (booktabs + realistic grid tables)."""
     table_regions: list[dict[str, Any]] = []
-
     for page_index, page in enumerate(doc, start=1):
-        pw = float(page.rect.width or 1.0)
-        ph = float(page.rect.height or 1.0)
-        page_table_rects: list[Any] = []
+        page_rects: list[Any] = []
 
+        # 1. Horizontal-rule booktabs tables (exact \toprule to \bottomrule).
+        for rect in _detect_booktabs_tables(pymupdf, page):
+            page_rects.append(rect)
+
+        # 2. Grid tables from PyMuPDF find_tables(), filtering out extreme-column vector heatmaps.
         try:
             found_tables = page.find_tables()
             raw_tables = list(found_tables.tables) if found_tables else []
         except Exception:
             raw_tables = []
 
-        raw_tables.sort(key=lambda t: (round(float(t.bbox[1]) / 10.0), float(t.bbox[0])))
         for tab in raw_tables:
             rect = pymupdf.Rect(tab.bbox)
+            rows = int(getattr(tab, "row_count", 0) or 0)
+            cols = int(getattr(tab, "col_count", 0) or 0)
             if rect.width < 80 or rect.height < 28:
                 continue
-            if int(getattr(tab, "row_count", 0) or 0) < 2 or int(getattr(tab, "col_count", 0) or 0) < 2:
+            if rows < 2 or cols < 2 or cols > 25:
                 continue
-            page_table_rects.append(rect)
+            if any(_rect_overlap_ratio(rect, existing) >= 0.5 for existing in page_rects):
+                continue
+            page_rects.append(rect)
+
+        page_rects.sort(key=lambda r: (round(float(r.y0) / 10.0), float(r.x0)))
+        for rect in page_rects:
             clip = _smart_clip_rect(pymupdf, page, rect, pad_x=5.0, pad_top=4.0, pad_bottom=4.0)
             clip_text = page.get_text("text", clip=clip) or ""
+            tokens = {tok.lower() for tok in _TOKEN_RE.findall(clip_text)}
+            if not tokens:
+                continue
             table_regions.append(
                 {
                     "page": page_index,
                     "rect": rect,
                     "clip": clip,
-                    "tokens": {tok.lower() for tok in _TOKEN_RE.findall(clip_text)},
-                    "row_count": int(getattr(tab, "row_count", 0) or 0),
-                    "col_count": int(getattr(tab, "col_count", 0) or 0),
+                    "tokens": tokens,
                 }
             )
+    return table_regions
+
+
+def _extract_pdf_figure_regions(
+    pymupdf: Any,
+    doc: Any,
+    *,
+    excluded_table_rects: dict[int, list[Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """Collect raster and non-table vector figure regions across all pages in reading order."""
+    figure_regions: list[dict[str, Any]] = []
+    excluded = excluded_table_rects or {}
+
+    for page_index, page in enumerate(doc, start=1):
+        pw = float(page.rect.width or 1.0)
+        ph = float(page.rect.height or 1.0)
+        page_table_rects = list(excluded.get(page_index, ()))
+        for rect in _detect_booktabs_tables(pymupdf, page):
+            if not any(_rect_overlap_ratio(rect, tr) >= 0.5 for tr in page_table_rects):
+                page_table_rects.append(rect)
 
         page_figs: list[dict[str, Any]] = []
         raster_rects: list[Any] = []
@@ -854,16 +1049,84 @@ def _extract_pdf_visual_regions(
                 continue
             page_figs.append({"page": page_index, "rect": rect, "clip": clip, "source": "vector"})
 
-        page_figs.sort(key=lambda item: (round(float(item["rect"].y0) / 20.0), float(item["rect"].x0)))
-        figure_regions.extend(page_figs)
+        # Order top-to-bottom, sorting side-by-side vertically overlapping subfigures left-to-right.
+        page_figs.sort(key=lambda item: (float(item["rect"].y0), float(item["rect"].x0)))
+        ordered_figs: list[dict[str, Any]] = []
+        row_band: list[dict[str, Any]] = []
+        band_y1 = -1.0
+        for fig in page_figs:
+            fy0 = float(fig["rect"].y0)
+            fy1 = float(fig["rect"].y1)
+            if not row_band or fy0 < band_y1 - 10.0:
+                row_band.append(fig)
+                band_y1 = max(band_y1, fy1)
+            else:
+                row_band.sort(key=lambda item: float(item["rect"].x0))
+                ordered_figs.extend(row_band)
+                row_band = [fig]
+                band_y1 = fy1
+        if row_band:
+            row_band.sort(key=lambda item: float(item["rect"].x0))
+            ordered_figs.extend(row_band)
+        figure_regions.extend(ordered_figs)
 
-    return figure_regions, table_regions
+    return figure_regions
+
+
+_NUMBERED_HEADING_RE = re.compile(r"^#{1,3}\s+\d+(?:\.\d+)*\b")
+_FIG_TOKEN_LINE_RE = re.compile(r"^\{\{FIG_\d{3}\}\}$")
+
+
+def _strip_adjacent_diagram_text(
+    markdown: str,
+    inner_texts_by_token: dict[str, str],
+) -> str:
+    """Remove inner-diagram OCR/label fragments directly adjacent to {{FIG_XXX}} placeholders."""
+    blocks = [b.strip() for b in re.split(r"\n\s*\n", markdown or "") if b.strip()]
+    if not blocks:
+        return markdown
+
+    def _is_inner_diagram_leak(block: str, fig_token_str: str) -> bool:
+        stripped = block.strip()
+        if not stripped or _FIG_TOKEN_LINE_RE.match(stripped) or stripped.startswith("{{"):
+            return False
+        if _CAPTION_BLOCK_RE.match(stripped) or _NUMBERED_HEADING_RE.match(stripped):
+            return False
+        plain = re.sub(r"^#{1,3}\s+", "", stripped).strip()
+        if not plain or len(plain) > 80:
+            return False
+        norm_plain = re.sub(r"\s+", " ", plain).lower()
+        inner_text = inner_texts_by_token.get(fig_token_str, "")
+        if inner_text and len(norm_plain) >= 3 and norm_plain in inner_text:
+            return True
+        # Suppress short non-heading OCR artifact labels directly abutting a figure (e.g. "Input-Input Layer5").
+        if not stripped.startswith("#") and len(plain) <= 35 and not re.search(r"[.?!:؛؟]$", plain):
+            words = plain.split()
+            if 1 <= len(words) <= 4 and all(len(w) <= 22 for w in words):
+                return True
+        return False
+
+    drop_indices: set[int] = set()
+    for idx, block in enumerate(blocks):
+        if not _FIG_TOKEN_LINE_RE.match(block):
+            continue
+        if idx > 0 and _is_inner_diagram_leak(blocks[idx - 1], block):
+            drop_indices.add(idx - 1)
+        if idx + 1 < len(blocks) and _is_inner_diagram_leak(blocks[idx + 1], block):
+            drop_indices.add(idx + 1)
+
+    if not drop_indices:
+        return markdown
+    kept = [block for idx, block in enumerate(blocks) if idx not in drop_indices]
+    return "\n\n".join(kept) + "\n"
 
 
 def _populate_fallback_pdf_figures(
     pdf_path: Path,
     image_dir: Path,
     extracted: dict[str, Any],
+    *,
+    excluded_table_rects: dict[int, list[Any]] | None = None,
 ) -> None:
     """Fallback when remote Docling emits <!-- image --> comments without picture payloads."""
     pymupdf = _import_pymupdf()
@@ -879,28 +1142,46 @@ def _populate_fallback_pdf_figures(
     image_dir.mkdir(parents=True, exist_ok=True)
     media_files: list[dict[str, Any]] = list(extracted.get("media_files") or [])
     figure_manifest: list[dict[str, Any]] = list(extracted.get("figure_manifest") or [])
-    rendered_figures: list[tuple[int, list[float], bytes]] = []
+    rendered_figures: list[tuple[int, list[float], bytes, str]] = []
 
     try:
         with pymupdf.open(str(pdf_path)) as doc:
-            figure_regions, _ = _extract_pdf_visual_regions(pymupdf, doc)
+            figure_regions = _extract_pdf_figure_regions(
+                pymupdf, doc, excluded_table_rects=excluded_table_rects
+            )
             for region in figure_regions:
                 page = doc[region["page"] - 1]
                 clip = region["clip"]
                 pix = page.get_pixmap(dpi=180, clip=clip)
+                # Collect text inside (and right at top title edge of) the figure bbox to suppress leaked labels.
+                label_rect = pymupdf.Rect(
+                    max(page.rect.x0, clip.x0 - 30.0),
+                    max(page.rect.y0, clip.y0 - 24.0),
+                    min(page.rect.x1, clip.x1 + 30.0),
+                    clip.y1,
+                )
+                inner_parts: list[str] = []
+                for blk in page.get_text("blocks", clip=label_rect):
+                    if len(blk) >= 5:
+                        txt = str(blk[4] or "").strip()
+                        if txt and not _CAPTION_BLOCK_RE.match(txt) and not re.match(r"^\d+(?:\.\d+)+\s+", txt):
+                            inner_parts.append(txt)
+                inner_norm = re.sub(r"\s+", " ", " ".join(inner_parts)).lower()
                 rendered_figures.append(
                     (
                         region["page"],
                         [round(float(clip.x0), 2), round(float(clip.y0), 2), round(float(clip.x1), 2), round(float(clip.y1), 2)],
                         bytes(pix.tobytes("png")),
+                        inner_norm,
                     )
                 )
     except Exception:
         logger.warning("Fallback PDF figure extraction failed for %s", pdf_path, exc_info=True)
         return
 
+    inner_texts_by_token: dict[str, str] = {}
     start_offset = len(figure_manifest)
-    for page_num, bbox, data in rendered_figures[start_offset:]:
+    for page_num, bbox, data, inner_norm in rendered_figures[start_offset:]:
         if not IMAGE_COMMENT_RE.search(markdown):
             break
         fig_index = len(figure_manifest) + 1
@@ -923,55 +1204,62 @@ def _populate_fallback_pdf_figures(
                 image_name=name,
             )
         )
+        inner_texts_by_token[token] = inner_norm
         markdown = IMAGE_COMMENT_RE.sub(token, markdown, count=1)
 
     # Never allow unmapped <!-- image --> markers to leak into downstream translation or PDF output.
     markdown = IMAGE_COMMENT_RE.sub("", markdown)
+    if inner_texts_by_token:
+        markdown = _strip_adjacent_diagram_text(markdown, inner_texts_by_token)
     extracted["markdown"] = markdown
     extracted["media_files"] = media_files
     extracted["figure_manifest"] = figure_manifest
     extracted["sections"] = split_parsed_sections(markdown)
 
 
-def _match_table_region(
-    md_block: str,
+def _match_tables_strict(
+    table_texts: list[str],
     regions: list[dict[str, Any]],
-    used: set[int],
-    fallback_order_idx: int,
-) -> int | None:
-    md_tokens = {tok.lower() for tok in _TOKEN_RE.findall(md_block)}
-    best_idx: int | None = None
-    best_score = 0.0
-    for idx, region in enumerate(regions):
-        if idx in used:
+) -> dict[int, int]:
+    """Optimal 1-to-1 content-verified matching between tables and PDF regions (zero blind fallback)."""
+    scored_pairs: list[tuple[float, int, int, int]] = []
+    for t_idx, raw_text in enumerate(table_texts):
+        md_tokens = {tok.lower() for tok in _TOKEN_RE.findall(raw_text)}
+        if not md_tokens:
             continue
-        reg_tokens: set[str] = region.get("tokens") or set()
-        if md_tokens and reg_tokens:
-            overlap = len(md_tokens & reg_tokens)
+        for r_idx, region in enumerate(regions):
+            reg_tokens: set[str] = region.get("tokens") or set()
+            if not reg_tokens:
+                continue
+            shared = len(md_tokens & reg_tokens)
             denom = min(len(md_tokens), len(reg_tokens))
-            score = overlap / denom if denom else 0.0
-            if score > best_score:
-                best_score = score
-                best_idx = idx
-    if best_idx is not None and best_score >= 0.25:
-        return best_idx
-    if 0 <= fallback_order_idx < len(regions) and fallback_order_idx not in used:
-        return fallback_order_idx
-    for idx in range(len(regions)):
-        if idx not in used:
-            return idx
-    return None
+            score = shared / denom if denom else 0.0
+            min_shared = 1 if denom <= 2 else 2
+            min_score = 0.50 if denom <= 2 else 0.35
+            if shared >= min_shared and score >= min_score:
+                scored_pairs.append((score, shared, t_idx, r_idx))
+
+    scored_pairs.sort(key=lambda item: (-item[0], -item[1], abs(item[2] - item[3])))
+    assignments: dict[int, int] = {}
+    used_regions: set[int] = set()
+    for _score, _shared, t_idx, r_idx in scored_pairs:
+        if t_idx in assignments or r_idx in used_regions:
+            continue
+        assignments[t_idx] = r_idx
+        used_regions.add(r_idx)
+    return assignments
 
 
 def _populate_fallback_pdf_tables(
     pdf_path: Path,
     image_dir: Path,
     extracted: dict[str, Any],
-) -> None:
-    """Crop high-DPI table PNGs from source PDF for raw Markdown tables or imageless complex HTML tables."""
+) -> dict[int, list[Any]]:
+    """Crop high-DPI table PNGs from source PDF using strict content-verified 1-to-1 matching."""
+    verified_table_rects: dict[int, list[Any]] = {}
     pymupdf = _import_pymupdf()
     if pymupdf is None:
-        return
+        return verified_table_rects
 
     markdown: str = extracted["markdown"]
     matches = list(MD_TABLE_BLOCK_RE.finditer(markdown))
@@ -980,30 +1268,34 @@ def _populate_fallback_pdf_tables(
         t for t in table_manifest if not t.get("image_name") and is_complex_table_html(str(t.get("html") or ""))
     ]
     if not matches and not imageless_complex:
-        return
+        return verified_table_rects
 
     image_dir.mkdir(parents=True, exist_ok=True)
     media_files: list[dict[str, Any]] = list(extracted.get("media_files") or [])
 
     try:
         with pymupdf.open(str(pdf_path)) as doc:
-            _, table_regions = _extract_pdf_visual_regions(pymupdf, doc)
+            table_regions = _extract_pdf_table_candidates(pymupdf, doc)
             if not table_regions:
-                return
-            used: set[int] = set()
+                return verified_table_rects
 
-            # 1. Attach high-DPI cropped PNGs to any imageless complex HTML tables already in manifest.
-            for order_idx, table in enumerate(imageless_complex):
-                plain_html = re.sub(r"<[^>]+>", " ", str(table.get("html") or ""))
-                reg_idx = _match_table_region(plain_html, table_regions, used, order_idx)
+            # Match all imageless complex HTML tables + raw Markdown tables together in one strict 1-to-1 pass.
+            combined_texts = [
+                re.sub(r"<[^>]+>", " ", str(t.get("html") or "")) for t in imageless_complex
+            ] + [m.group(0) for m in matches]
+            assignments = _match_tables_strict(combined_texts, table_regions)
+
+            # 1. Attach high-DPI cropped PNGs to matched imageless complex HTML tables.
+            for idx, table in enumerate(imageless_complex):
+                reg_idx = assignments.get(idx)
                 if reg_idx is None:
                     continue
-                used.add(reg_idx)
                 region = table_regions[reg_idx]
                 page = doc[region["page"] - 1]
                 clip = region["clip"]
+                verified_table_rects.setdefault(region["page"], []).append(region["rect"])
                 png_bytes = bytes(page.get_pixmap(dpi=200, clip=clip).tobytes("png"))
-                table_id = str(table.get("table_id") or f"table_{order_idx + 1:03d}")
+                table_id = str(table.get("table_id") or f"table_{idx + 1:03d}")
                 image_name = f"{table_id}.png"
                 path = image_dir / image_name
                 path.write_bytes(png_bytes)
@@ -1031,17 +1323,17 @@ def _populate_fallback_pdf_tables(
                     )
                 )
 
-            # 2. Replace raw Markdown pipe tables in-place with {{TABLE_XXX}} + high-DPI cropped PNGs.
+            # 2. Replace matched raw Markdown pipe tables in-place with {{TABLE_XXX}} + high-DPI cropped PNGs.
+            offset = len(imageless_complex)
             replacements: list[tuple[int, int, str]] = []
-            for order_idx, match in enumerate(matches):
-                block = match.group(0)
-                reg_idx = _match_table_region(block, table_regions, used, order_idx)
+            for m_idx, match in enumerate(matches):
+                reg_idx = assignments.get(offset + m_idx)
                 if reg_idx is None:
                     continue
-                used.add(reg_idx)
                 region = table_regions[reg_idx]
                 page = doc[region["page"] - 1]
                 clip = region["clip"]
+                verified_table_rects.setdefault(region["page"], []).append(region["rect"])
                 png_bytes = bytes(page.get_pixmap(dpi=200, clip=clip).tobytes("png"))
                 table_index = len(table_manifest) + 1
                 token = table_token(table_index)
@@ -1080,7 +1372,7 @@ def _populate_fallback_pdf_tables(
                 replacements.append((match.start(), match.end(), f"{token}\n\n"))
     except Exception:
         logger.warning("Fallback PDF table extraction failed for %s", pdf_path, exc_info=True)
-        return
+        return verified_table_rects
 
     for start, end, repl in reversed(replacements):
         markdown = markdown[:start] + repl + markdown[end:]
@@ -1088,6 +1380,7 @@ def _populate_fallback_pdf_tables(
     extracted["media_files"] = media_files
     extracted["table_manifest"] = table_manifest
     extracted["sections"] = split_parsed_sections(markdown)
+    return verified_table_rects
 
 
 class PdfParser:
@@ -1111,13 +1404,16 @@ class PdfParser:
 
         try:
             extracted = self.extractor.extract(pdf_path, image_dir)
-            if IMAGE_COMMENT_RE.search(extracted["markdown"]):
-                _populate_fallback_pdf_figures(pdf_path, image_dir, extracted)
+            verified_table_rects: dict[int, list[Any]] = {}
             if MD_TABLE_BLOCK_RE.search(extracted["markdown"]) or any(
                 not t.get("image_name") and is_complex_table_html(str(t.get("html") or ""))
                 for t in (extracted.get("table_manifest") or [])
             ):
-                _populate_fallback_pdf_tables(pdf_path, image_dir, extracted)
+                verified_table_rects = _populate_fallback_pdf_tables(pdf_path, image_dir, extracted)
+            if IMAGE_COMMENT_RE.search(extracted["markdown"]):
+                _populate_fallback_pdf_figures(
+                    pdf_path, image_dir, extracted, excluded_table_rects=verified_table_rects
+                )
             media = self._upload_media(job_id, extracted["media_files"], allowed_dir=image_dir)
             markdown = extracted["markdown"]
             source_md_key = self.storage.job_key(job_id, "source.md")

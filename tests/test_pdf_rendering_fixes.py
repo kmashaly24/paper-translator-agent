@@ -12,7 +12,10 @@ from helpers.config import Settings
 from tests.fakes import FakeStorage
 from utils.pdf_parser import (
     PdfParser,
+    _match_tables_strict,
+    _strip_adjacent_diagram_text,
     is_complex_table_html,
+    map_structured_items,
     normalize_remote_parse,
     number_reference_entries,
 )
@@ -540,3 +543,178 @@ def test_fix9_complex_table_detection_and_cropped_image_rendering(tmp_path: Path
     html_doc = renderer._to_html(prepared, work_dir=work_dir)
     assert '<figure class="paper-figure paper-table"><img ' in html_doc
     assert "<table" not in html_doc
+
+
+# --- 10. Zero index drift with mixed tables, skipped/empty items, and figures ---
+
+
+def test_fix10_zero_index_drift_with_mixed_tables_skipped_items_and_figures(tmp_path: Path) -> None:
+    png_a = _TINY_PNG + b"FIGA"
+    png_b = _TINY_PNG + b"FIGB"
+    tbl_a = _TINY_PNG + b"TBLA"
+    tbl_c = _TINY_PNG + b"TBLC"
+
+    payload = {
+        "markdown": (
+            "# Paper\n\n"
+            "Before Fig A.\n\n<!-- image -->\n\n"
+            "Before Empty Fig.\n\n<!-- image -->\n\n"
+            "Before Fig B.\n\n<!-- image -->\n\n"
+            "Before Table A.\n\n"
+            "| Model | Alpha |\n| --- | --- |\n| M1 | 10.5 |\n\n"
+            "Before Empty Table.\n\n"
+            "| Skipped | Empty |\n| --- | --- |\n| X | 0 |\n\n"
+            "Before Table C.\n\n"
+            "| System | Gamma |\n| --- | --- |\n| S9 | 99.1 |\n"
+        ),
+        "pictures": [
+            {"page": 1, "caption": "Figure A", "image_base64": base64.b64encode(png_a).decode("ascii")},
+            {"page": 2, "caption": "Skipped empty picture"},  # No image bytes!
+            {"page": 3, "caption": "Figure B", "image_base64": base64.b64encode(png_b).decode("ascii")},
+        ],
+        "tables": [
+            {
+                "page": 2,
+                "caption": "Table A",
+                "html": "<table><tr><th>Model</th><th>Alpha</th></tr><tr><td>M1</td><td>10.5</td></tr></table>",
+                "image_base64": base64.b64encode(tbl_a).decode("ascii"),
+            },
+            {"page": 3, "caption": "Empty skipped table"},  # Neither html nor image!
+            {
+                "page": 4,
+                "caption": "Table C",
+                "html": "<table><tr><th>System</th><th>Gamma</th></tr><tr><td>S9</td><td>99.1</td></tr></table>",
+                "image_base64": base64.b64encode(tbl_c).decode("ascii"),
+            },
+        ],
+    }
+
+    image_dir = tmp_path / "drift_imgs"
+    mapped = normalize_remote_parse(payload, image_dir)
+    md = mapped["markdown"]
+
+    # Figures: Fig A stays in slot 1, skipped picture consumes slot 2 without shifting Fig B into slot 2!
+    assert "<!-- image -->" not in md
+    assert len(mapped["figure_manifest"]) == 2
+    assert md.index("Before Fig A.") < md.index("{{FIG_001}}") < md.index("Before Empty Fig.")
+    assert md.index("Before Fig B.") < md.index("{{FIG_002}}") < md.index("Before Table A.")
+
+    # Tables: Table A stays in slot 1, skipped table preserves slot 2, Table C stays in slot 3!
+    assert len(mapped["table_manifest"]) == 2
+    assert md.index("Before Table A.") < md.index("{{TABLE_001}}") < md.index("Before Empty Table.")
+    assert md.index("Before Table C.") < md.index("{{TABLE_002}}")
+
+    # Verify strict 1-to-1 PDF table matching NEVER steals Table 2's region for an unmatched Table 1.
+    assignments = _match_tables_strict(
+        [
+            "| Unmatched | OnlyInMd |\n| --- | --- |\n| foo | bar |",
+            "| Parser | Training | WSJ |\n| --- | --- | --- |\n| Petrov | semi | 90.4 |",
+        ],
+        [
+            {"page": 10, "tokens": {"parser", "training", "wsj", "petrov", "semi", "90"}},
+            {"page": 13, "tokens": {"making", "difficult", "laws", "spirit"}},
+        ],
+    )
+    assert 0 not in assignments, "Unmatched Table 1 must NOT steal Table 2 or Figure region"
+    assert assignments[1] == 0, "Table 2 must bind strictly to its matching PDF table region"
+
+    # Verify renderer binds each placeholder strictly by manifest key (never cross-kind media collision).
+    storage = FakeStorage()
+    for item in mapped["media_files"]:
+        key = storage.job_key("job_drift", "images", item["image_name"])
+        storage.upload(key, Path(item["path"]).read_bytes(), "image/png")
+        for entry in (*mapped["figure_manifest"], *mapped["table_manifest"]):
+            if entry["placeholder"] == item["placeholder"]:
+                entry["key"] = key
+
+    work_dir = tmp_path / "render_drift"
+    work_dir.mkdir()
+    renderer = PdfRenderer(_settings(tmp_path), storage)
+    local_assets = renderer._download_assets_parallel(
+        work_dir, [], mapped["figure_manifest"], mapped["table_manifest"], []
+    )
+    prepared = renderer._reinject_assets(
+        md, work_dir, [], mapped["figure_manifest"], mapped["table_manifest"], [], local_assets=local_assets
+    )
+    html_doc = renderer._to_html(prepared, work_dir=work_dir)
+    assert (work_dir / "fig_001.png").read_bytes() == png_a
+    assert (work_dir / "fig_002.png").read_bytes() == png_b
+    assert (work_dir / "table_001.png").read_bytes() == tbl_a
+    assert (work_dir / "table_002.png").read_bytes() == tbl_c
+    assert html_doc.index("fig_001.png") < html_doc.index("fig_002.png")
+    assert html_doc.index("table_001.png") < html_doc.index("table_002.png")
+
+
+# --- 11. Suppress inner diagram OCR/text leakage while keeping captions & body text ---
+
+
+def test_fix11_suppress_inner_diagram_text_in_structured_and_fallback_paths() -> None:
+    mapped = map_structured_items(
+        [
+            {"type": "heading", "text": "3.1 Architecture", "level": 2, "page": 2, "bbox": [72, 60, 260, 80]},
+            {
+                "type": "figure",
+                "self_ref": "#/pictures/0",
+                "caption": "Figure 1: Model overview.",
+                "page": 2,
+                "bbox": [100, 100, 420, 320],
+            },
+            # Child of picture by parent ref -> must be dropped
+            {"type": "text", "text": "Add & Norm", "parent": "#/pictures/0", "page": 2, "bbox": [200, 140, 280, 160]},
+            # Text geometrically inside figure bbox -> must be dropped
+            {"type": "text", "text": "Softmax", "page": 2, "bbox": [210, 110, 270, 130]},
+            # Caption item -> attached to figure, not duplicated
+            {"type": "caption", "text": "Figure 1: Model overview.", "page": 2, "bbox": [100, 330, 420, 345]},
+            # Normal body paragraph outside figure bbox -> must be preserved
+            {
+                "type": "text",
+                "text": "The encoder stacks identical layers as shown in Figure 1.",
+                "page": 2,
+                "bbox": [72, 360, 500, 410],
+            },
+        ]
+    )
+    assert "{{FIG_001}}" in mapped["markdown"]
+    assert "Add & Norm" not in mapped["markdown"]
+    assert "Softmax" not in mapped["markdown"]
+    assert "The encoder stacks identical layers as shown in Figure 1." in mapped["markdown"]
+    assert mapped["figure_manifest"][0]["caption"] == "Figure 1: Model overview."
+
+    # Fallback adjacency cleaner drops inner diagram labels but preserves captions, numbered headings & prose.
+    raw_md = (
+        "## Scaled Dot-Product Attention\n\n"
+        "{{FIG_001}}\n\n"
+        "Input-Input Layer5\n\n"
+        "Figure 1: Attention head diagram.\n\n"
+        "## 3.2.1 Scaled Dot-Product Attention\n\n"
+        "This paragraph explains the attention computation in full detail.\n"
+    )
+    cleaned = _strip_adjacent_diagram_text(
+        raw_md,
+        {"{{FIG_001}}": "scaled dot-product attention multi-head attention"},
+    )
+    assert "## Scaled Dot-Product Attention\n" not in cleaned
+    assert "Input-Input Layer5" not in cleaned
+    assert "{{FIG_001}}" in cleaned
+    assert "Figure 1: Attention head diagram." in cleaned
+    assert "## 3.2.1 Scaled Dot-Product Attention" in cleaned
+    assert "This paragraph explains the attention computation in full detail." in cleaned
+
+
+# --- 12. Sanitized HTML preserves <bdi dir="ltr"> around cross-references ---
+
+
+def test_fix12_sanitized_html_preserves_bdi_dir_ltr_for_cross_references(tmp_path: Path) -> None:
+    renderer = PdfRenderer(_settings(tmp_path), FakeStorage())
+    md = (
+        "كما يظهر في **Figure 1** و Fig. 2، نقارن النتائج في Table 2 "
+        "وعلى مجموعة التطوير Section 22 وكذلك Section 3.2.1 و Eq. 4.\n"
+    )
+    final_html = renderer._to_html(md, work_dir=tmp_path)
+    for ref in ("Figure 1", "Fig. 2", "Table 2", "Section 22", "Section 3.2.1", "Eq. 4"):
+        assert f'<bdi dir="ltr">{ref}</bdi>' in final_html
+    # Double-check nh3 directly preserves <bdi dir="ltr">.
+    assert '<bdi dir="ltr">Figure 1</bdi>' in sanitize_rendered_html(
+        wrap_bidi_html("<p>انظر Figure 1 و Table 2 و Section 22.</p>"),
+        work_dir=tmp_path,
+    )

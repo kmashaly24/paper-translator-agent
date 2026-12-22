@@ -733,14 +733,17 @@ class PdfParser:
             pending.append((item, path, key))
 
         if hasattr(self.storage, "upload_files_parallel"):
-            batch = run_async(
-                self.storage.upload_files_parallel(
-                    [
-                        {"key": key, "data": path.read_bytes(), "content_type": "image/png"}
-                        for _, path, key in pending
-                    ]
-                )
-            )
+            if hasattr(self.storage, "upload_file"):
+                upload_items = [
+                    {"key": key, "path": path, "content_type": "image/png"}
+                    for _, path, key in pending
+                ]
+            else:
+                upload_items = [
+                    {"key": key, "data": path.read_bytes(), "content_type": "image/png"}
+                    for _, path, key in pending
+                ]
+            batch = run_async(self.storage.upload_files_parallel(upload_items))
             failed = {item["key"] for item in batch.get("failed") or []}
             if failed:
                 raise RuntimeError(f"Failed to upload media files: {sorted(failed)}")

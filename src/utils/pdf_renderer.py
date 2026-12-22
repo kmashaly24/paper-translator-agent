@@ -264,6 +264,11 @@ class PdfRenderer:
             return {}
         local_assets: dict[str, Path] = {}
         if hasattr(self.storage, "download_files_parallel"):
+            if hasattr(self.storage, "download_file"):
+                batch = run_async(self.storage.download_files_parallel(keys, dest_dir=work_dir))
+                for item in batch.get("succeeded") or []:
+                    local_assets[item["key"]] = Path(item["path"])
+                return local_assets
             batch = run_async(self.storage.download_files_parallel(keys))
             for item in batch.get("succeeded") or []:
                 key = item["key"]
@@ -512,19 +517,20 @@ def split_references_and_appendix(references_md: str) -> tuple[str, str]:
     return text[:split_at].rstrip(), text[split_at:].strip()
 
 
+_BIDI_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"https?://[^\s<]+"),
+    re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}"),
+    *PAPER_SPECIFIC_BIDI_PATTERNS,
+    re.compile(r"[A-Za-z][A-Za-z0-9._\-]*\d+[A-Za-z0-9._\-]*"),
+    re.compile(r"\d+[A-Za-z]+"),
+    re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?"),
+    re.compile(r"\d+(?:\.\d+)+"),
+    re.compile(r"[A-Za-z*][A-Za-z0-9._\-]*(?:\s+[A-Za-z0-9][A-Za-z0-9._\-]*)*"),
+)
+
+
 def wrap_bidi_html(html_text: str) -> str:
     """Isolate whole Latin/numeric runs. Never reverse strings manually."""
-
-    patterns = [
-        re.compile(r"https?://[^\s<]+"),
-        re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}"),
-        *PAPER_SPECIFIC_BIDI_PATTERNS,
-        re.compile(r"[A-Za-z][A-Za-z0-9._\-]*\d+[A-Za-z0-9._\-]*"),
-        re.compile(r"\d+[A-Za-z]+"),
-        re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?"),
-        re.compile(r"\d+(?:\.\d+)+"),
-        re.compile(r"[A-Za-z*][A-Za-z0-9._\-]*(?:\s+[A-Za-z0-9][A-Za-z0-9._\-]*)*"),
-    ]
 
     def wrap_text(segment: str) -> str:
         placeholders: dict[str, str] = {}
@@ -535,7 +541,7 @@ def wrap_bidi_html(html_text: str) -> str:
             return key
 
         wrapped = segment
-        for pattern in patterns:
+        for pattern in _BIDI_PATTERNS:
             wrapped = pattern.sub(stash, wrapped)
         for key, value in placeholders.items():
             wrapped = wrapped.replace(key, value)

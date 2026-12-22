@@ -152,6 +152,18 @@ class JobStore:
             assets.append(asset)
             return deepcopy(asset)
 
+    def record_assets(self, job_id: str, items: list[dict[str, Any]]) -> list[JobAsset]:
+        return [
+            self.record_asset(
+                job_id,
+                item["object_key"],
+                asset_kind=item["asset_kind"],
+                storage_bucket=item.get("storage_bucket") or "",
+                content_type=item.get("content_type"),
+            )
+            for item in items
+        ]
+
     def list_assets(self, job_id: str) -> list[JobAsset]:
         with self._lock:
             return deepcopy(self._assets.get(job_id) or [])

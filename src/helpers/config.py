@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     llm_provider: str = "gemini"
     llm_max_input_tokens: int = 12000
     llm_max_retries: int = 4
+    llm_max_concurrency: int | None = None
     llm_temperature: float = 0.1
     prerequisite_max_items: int = 12
 

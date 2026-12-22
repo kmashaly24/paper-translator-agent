@@ -1,10 +1,8 @@
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 from typing import Any, TypeVar
-from weakref import WeakKeyDictionary
 
 from langsmith import traceable
 from pydantic import BaseModel, ValidationError
@@ -42,9 +40,6 @@ class GeminiProvider(LLMProvider):
         self.settings = settings
         self._client = client
         self._async_client = None
-        self._semaphores: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = (
-            WeakKeyDictionary()
-        )
 
     def _ensure_client(self) -> Any:
         if self._client is not None:
@@ -154,14 +149,6 @@ class GeminiProvider(LLMProvider):
             return self._async_client
         self._async_client = self._ensure_client()
         return self._async_client
-
-    def _get_semaphore(self) -> asyncio.Semaphore:
-        loop = asyncio.get_running_loop()
-        sem = self._semaphores.get(loop)
-        if sem is None:
-            sem = asyncio.Semaphore(max(1, self.settings.gemini_max_concurrency))
-            self._semaphores[loop] = sem
-        return sem
 
     @staticmethod
     def _is_retryable(exc: Exception) -> bool:

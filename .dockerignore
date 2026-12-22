@@ -12,3 +12,5 @@ tmp-test/
 .gitignore
 .env
 data/
+models/
+*.ipynb

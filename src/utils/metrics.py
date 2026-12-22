@@ -1,8 +1,10 @@
-import time
+from __future__ import annotations
 
-from fastapi import FastAPI, Request, Response
+import time
+from typing import Any
+
+from fastapi import FastAPI, Response
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Gauge, Histogram, generate_latest
-from starlette.middleware.base import BaseHTTPMiddleware
 
 REQUEST_COUNT = Counter(
     "http_requests_total",
@@ -20,18 +22,39 @@ READY_GAUGE = Gauge(
 )
 
 
-class PrometheusMiddleware(BaseHTTPMiddleware):
-    async def dispatch(self, request: Request, call_next):
-        start = time.time()
-        response = await call_next(request)
-        endpoint = request.url.path
-        REQUEST_LATENCY.labels(method=request.method, endpoint=endpoint).observe(time.time() - start)
-        REQUEST_COUNT.labels(
-            method=request.method,
-            endpoint=endpoint,
-            status=str(response.status_code),
-        ).inc()
-        return response
+class PrometheusMiddleware:
+    """Pure-ASGI Prometheus metrics middleware with bounded route-template labels."""
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        method = scope.get("method", "UNKNOWN")
+        start = time.perf_counter()
+        status_code = 500
+
+        async def send_wrapper(message: dict[str, Any]) -> None:
+            nonlocal status_code
+            if message["type"] == "http.response.start":
+                status_code = int(message["status"])
+            await send(message)
+
+        try:
+            await self.app(scope, receive, send_wrapper)
+        finally:
+            route = scope.get("route")
+            endpoint = getattr(route, "path", None) or "unmatched"
+            elapsed = time.perf_counter() - start
+            REQUEST_LATENCY.labels(method=method, endpoint=endpoint).observe(elapsed)
+            REQUEST_COUNT.labels(
+                method=method,
+                endpoint=endpoint,
+                status=str(status_code),
+            ).inc()
 
 
 def setup_metrics(app: FastAPI, settings=None) -> None:

@@ -24,7 +24,7 @@ from graph.progress import (
 from graph.state import TranslatorState
 from helpers.async_utils import run_async
 from helpers.runtime import Runtime
-from models.assets import record_storage_asset, save_glossary
+from models.assets import record_storage_asset, record_storage_assets, save_glossary
 from models.enums import JobStatusEnum, StorageEnum
 from routes.schemes.hitl import PrerequisiteResumeRequest, StyleResumeRequest
 from routes.schemes.prerequisites import PrerequisiteItem
@@ -132,29 +132,30 @@ def parse_and_extract_media(state: TranslatorState, runtime: Runtime) -> dict[st
     table_manifest = _translate_captions(parsed.table_manifest, runtime)
     sections = parsed.sections or split_sections(parsed.markdown)
     paragraph = pick_representative_paragraph(parsed.markdown)
-    record_storage_asset(
-        runtime,
-        job_id,
-        state["source_key"],
-        asset_kind=StorageEnum.SOURCE_PDF,
-        content_type="application/pdf",
-    )
+    assets_to_record: list[dict[str, Any]] = [
+        {
+            "object_key": state["source_key"],
+            "asset_kind": StorageEnum.SOURCE_PDF,
+            "content_type": "application/pdf",
+        }
+    ]
     if parsed.source_md_key:
-        record_storage_asset(
-            runtime,
-            job_id,
-            parsed.source_md_key,
-            asset_kind=StorageEnum.SOURCE_MD,
-            content_type="text/markdown; charset=utf-8",
+        assets_to_record.append(
+            {
+                "object_key": parsed.source_md_key,
+                "asset_kind": StorageEnum.SOURCE_MD,
+                "content_type": "text/markdown; charset=utf-8",
+            }
         )
     for item in parsed.media:
-        record_storage_asset(
-            runtime,
-            job_id,
-            item.key,
-            asset_kind=item.kind or StorageEnum.FIGURE,
-            content_type=item.content_type,
+        assets_to_record.append(
+            {
+                "object_key": item.key,
+                "asset_kind": item.kind or StorageEnum.FIGURE,
+                "content_type": item.content_type,
+            }
         )
+    record_storage_assets(runtime, job_id, assets_to_record)
     runtime.job_store.update(
         job_id,
         stage="parse_and_extract_media",
@@ -472,38 +473,68 @@ def _glossary_source_excerpt(markdown: str, sections: list[dict[str, Any]]) -> s
     return "\n".join(headings + [abstract or markdown[:2000]])
 
 
+def _fallback_caption_ar(caption: str) -> str:
+    match = re.match(r"(?i)(figure|table)\s*(\d+)\s*[:.\-]?\s*(.*)", caption)
+    kind = "الشكل" if match and match.group(1).lower().startswith("fig") else "الجدول"
+    number = match.group(2) if match else ""
+    rest = match.group(3).strip() if match else caption
+    return f"{kind} {number}: {rest}".strip()
+
+
 def _translate_captions(items: list[dict[str, Any]], runtime: Runtime) -> list[dict[str, Any]]:
-    translated: list[dict[str, Any]] = []
-    for item in items:
+    if not items:
+        return []
+    provider = getattr(runtime.llm, "provider", None)
+
+    async def translate_one(item: dict[str, Any]) -> dict[str, Any]:
         caption = (item.get("caption") or "").strip()
         caption_ar = ""
         if caption:
-            match = re.match(r"(?i)(figure|table)\s*(\d+)\s*[:.\-]?\s*(.*)", caption)
-            kind = "الشكل" if match and match.group(1).lower().startswith("fig") else "الجدول"
-            number = match.group(2) if match else ""
-            rest = match.group(3).strip() if match else caption
-            caption_ar = f"{kind} {number}: {rest}".strip()
-            if hasattr(runtime.llm, "provider"):
+            caption_ar = _fallback_caption_ar(caption)
+            if provider is not None:
                 prompt = render_caption_translation(caption)
                 try:
-                    caption_ar = runtime.llm.provider.generate_text(
-                        prompt,
-                        quality=False,
-                        temperature=runtime.settings.llm_temperature,
-                    ).strip() or caption_ar
-                    if contains_cjk(caption_ar):
-                        caption_ar = runtime.llm.provider.generate_text(
+                    if hasattr(provider, "generate_text_async"):
+                        first = await provider.generate_text_async(
                             prompt,
                             quality=False,
-                            temperature=0.0,
-                        ).strip() or caption_ar
+                            temperature=runtime.settings.llm_temperature,
+                        )
+                    else:
+                        first = await asyncio.to_thread(
+                            provider.generate_text,
+                            prompt,
+                            quality=False,
+                            temperature=runtime.settings.llm_temperature,
+                        )
+                    caption_ar = first.strip() or caption_ar
+                    if contains_cjk(caption_ar):
+                        if hasattr(provider, "generate_text_async"):
+                            retried = await provider.generate_text_async(
+                                prompt,
+                                quality=False,
+                                temperature=0.0,
+                            )
+                        else:
+                            retried = await asyncio.to_thread(
+                                provider.generate_text,
+                                prompt,
+                                quality=False,
+                                temperature=0.0,
+                            )
+                        caption_ar = retried.strip() or caption_ar
                     caption_ar = strip_cjk(caption_ar)
                 except Exception:
                     pass
         updated = dict(item)
         updated["caption_ar"] = caption_ar
-        translated.append(updated)
-    return translated
+        return updated
+
+    return run_async(
+        gather_indexed(
+            [(index, lambda item=item: translate_one(item)) for index, item in enumerate(items)]
+        )
+    )
 
 
 def _references_block(source_md: str) -> str:

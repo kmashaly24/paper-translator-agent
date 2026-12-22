@@ -101,30 +101,59 @@ class SupabaseJobStore:
         storage_bucket: str = "",
         content_type: str | None = None,
     ) -> JobAsset:
-        job = self.get(job_id)
-        if job is None:
-            raise KeyError(job_id)
-        asset = JobAsset(
-            job_id=job_id,
-            storage_bucket=storage_bucket or job.storage_bucket or self.settings.supabase_storage_bucket,
-            object_key=object_key,
-            asset_kind=asset_kind,
-            content_type=content_type,
+        bucket = storage_bucket or self.settings.supabase_storage_bucket
+        assets = self.record_assets(
+            job_id,
+            [
+                {
+                    "object_key": object_key,
+                    "asset_kind": asset_kind,
+                    "storage_bucket": bucket,
+                    "content_type": content_type,
+                }
+            ],
         )
+        return assets[0]
+
+    def record_assets(self, job_id: str, items: list[dict[str, Any]]) -> list[JobAsset]:
+        if not items:
+            return []
+        default_bucket = self.settings.supabase_storage_bucket
+        assets: list[JobAsset] = []
+        rows: list[dict[str, Any]] = []
+        seen_keys: set[tuple[str, str]] = set()
+        for item in items:
+            bucket = item.get("storage_bucket") or default_bucket
+            object_key = item["object_key"]
+            pair = (bucket, object_key)
+            if pair in seen_keys:
+                continue
+            seen_keys.add(pair)
+            asset = JobAsset(
+                job_id=job_id,
+                storage_bucket=bucket,
+                object_key=object_key,
+                asset_kind=item["asset_kind"],
+                content_type=item.get("content_type"),
+            )
+            assets.append(asset)
+            rows.append(
+                {
+                    "job_id": asset.job_id,
+                    "storage_bucket": asset.storage_bucket,
+                    "object_key": asset.object_key,
+                    "asset_kind": asset.asset_kind,
+                    "content_type": asset.content_type,
+                }
+            )
         self.client.request(
             "POST",
             "job_assets",
             params={"on_conflict": "storage_bucket,object_key"},
-            json={
-                "job_id": asset.job_id,
-                "storage_bucket": asset.storage_bucket,
-                "object_key": asset.object_key,
-                "asset_kind": asset.asset_kind,
-                "content_type": asset.content_type,
-            },
+            json=rows,
             prefer="resolution=merge-duplicates,return=representation",
         )
-        return asset
+        return assets
 
     def list_assets(self, job_id: str) -> list[JobAsset]:
         rows = self.client.request(
@@ -161,18 +190,21 @@ class SupabaseJobStore:
             "glossary_audit_logs",
             json={"job_id": job_id, "glossary": glossary},
         )
-        for source_term, target_term in glossary.items():
-            if not source_term:
-                continue
+        rows = [
+            {
+                "job_id": job_id,
+                "source_term": source_term,
+                "target_term": target_term,
+            }
+            for source_term, target_term in glossary.items()
+            if source_term
+        ]
+        if rows:
             self.client.request(
                 "POST",
                 "glossary_entries",
                 params={"on_conflict": "job_id,source_term"},
-                json={
-                    "job_id": job_id,
-                    "source_term": source_term,
-                    "target_term": target_term,
-                },
+                json=rows,
                 prefer="resolution=merge-duplicates",
             )
 

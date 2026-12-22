@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import asyncio
 import re
+import shutil
+from pathlib import Path
 from typing import Any
 
 import boto3
@@ -108,6 +111,37 @@ class StorageClient:
             raise StorageError(f"Failed to upload {key}: {exc}") from exc
         return key
 
+    def upload_file(
+        self,
+        key: str,
+        path: Path,
+        content_type: str = "application/octet-stream",
+    ) -> str:
+        self.validate_key(key)
+        self._validate_content_type(content_type)
+        size = path.stat().st_size
+        if size > self.settings.storage_max_upload_bytes:
+            raise StorageError("Upload exceeds STORAGE_MAX_UPLOAD_BYTES")
+        try:
+            if hasattr(self._client, "upload_file"):
+                self._client.upload_file(
+                    str(path),
+                    self.bucket,
+                    key,
+                    ExtraArgs={"ContentType": content_type},
+                )
+            else:
+                with path.open("rb") as fh:
+                    self._client.put_object(
+                        Bucket=self.bucket,
+                        Key=key,
+                        Body=fh,
+                        ContentType=content_type,
+                    )
+        except ClientError as exc:
+            raise StorageError(f"Failed to upload {key}: {exc}") from exc
+        return key
+
     def download(self, key: str) -> bytes:
         self.validate_key(key)
         try:
@@ -115,6 +149,24 @@ class StorageClient:
             return response["Body"].read()
         except ClientError as exc:
             raise StorageError(f"Failed to download {key}: {exc}") from exc
+
+    def download_file(self, key: str, dest: Path) -> Path:
+        self.validate_key(key)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            if hasattr(self._client, "download_file"):
+                self._client.download_file(self.bucket, key, str(dest))
+            else:
+                response = self._client.get_object(Bucket=self.bucket, Key=key)
+                body = response["Body"]
+                with dest.open("wb") as fh:
+                    if hasattr(body, "read"):
+                        shutil.copyfileobj(body, fh)
+                    else:
+                        fh.write(body)
+        except ClientError as exc:
+            raise StorageError(f"Failed to download {key}: {exc}") from exc
+        return dest
 
     def exists(self, key: str) -> bool:
         return self.get_object_size(key) is not None
@@ -157,13 +209,15 @@ class StorageClient:
         *,
         concurrency: int | None = None,
     ) -> dict[str, Any]:
+        def _upload_one(item: dict[str, Any]) -> str:
+            content_type = item.get("content_type") or "application/octet-stream"
+            if item.get("path") is not None and "data" not in item:
+                return self.upload_file(item["key"], Path(item["path"]), content_type)
+            return self.upload(item["key"], item["data"], content_type)
+
         return await _run_storage_batch(
             items,
-            worker=lambda item: self.upload(
-                item["key"],
-                item["data"],
-                item.get("content_type") or "application/octet-stream",
-            ),
+            worker=_upload_one,
             concurrency=concurrency or self.settings.storage_max_concurrency,
         )
 
@@ -172,13 +226,23 @@ class StorageClient:
         keys: list[str],
         *,
         concurrency: int | None = None,
+        dest_dir: Path | None = None,
     ) -> dict[str, Any]:
         items = [{"key": key} for key in keys]
+        if dest_dir is not None:
+            return await _run_storage_batch(
+                items,
+                worker=lambda item: self.download_file(
+                    item["key"], dest_dir / Path(item["key"]).name
+                ),
+                concurrency=concurrency or self.settings.storage_max_concurrency,
+                result_field="path",
+            )
         return await _run_storage_batch(
             items,
             worker=lambda item: self.download(item["key"]),
             concurrency=concurrency or self.settings.storage_max_concurrency,
-            include_data=True,
+            result_field="data",
         )
 
     def ping(self) -> bool:
@@ -194,10 +258,8 @@ async def _run_storage_batch(
     *,
     worker,
     concurrency: int,
-    include_data: bool = False,
+    result_field: str | None = None,
 ) -> dict[str, Any]:
-    import asyncio
-
     semaphore = asyncio.Semaphore(max(1, concurrency))
 
     async def run(item: dict[str, Any]) -> dict[str, Any]:
@@ -205,9 +267,9 @@ async def _run_storage_batch(
         async with semaphore:
             try:
                 result = await asyncio.to_thread(worker, item)
-                payload = {"key": key, "ok": True}
-                if include_data:
-                    payload["data"] = result
+                payload: dict[str, Any] = {"key": key, "ok": True}
+                if result_field is not None:
+                    payload[result_field] = result
                 return payload
             except Exception as exc:  # noqa: BLE001
                 return {"key": key, "ok": False, "error": str(exc)}

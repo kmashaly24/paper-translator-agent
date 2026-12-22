@@ -27,8 +27,6 @@ services:
     depends_on:
       redis:
         condition: service_healthy
-    volumes:
-      - ../tmp:/app/tmp
     healthcheck:
       test: ["CMD", "curl", "-f", "http://127.0.0.1:8000/health"]
       interval: 10s
@@ -64,9 +62,19 @@ services:
     depends_on:
       redis:
         condition: service_healthy
-    volumes:
-      - ../tmp:/app/tmp
-    command: ["celery", "-A", "celery_app.celery_app", "worker", "--loglevel=info", "--concurrency=1", "--pool=solo"]
+    tmpfs:
+      - /app/tmp
+    command:
+      [
+        "celery",
+        "-A",
+        "celery_app.celery_app",
+        "worker",
+        "--loglevel=info",
+        "--pool=prefork",
+        "--concurrency=1",
+        "--max-tasks-per-child=20",
+      ]
 
   nginx:
     image: nginx:1.27-alpine

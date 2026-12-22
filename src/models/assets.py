@@ -24,6 +24,40 @@ def record_storage_asset(
     )
 
 
+def record_storage_assets(
+    runtime: Any,
+    job_id: str,
+    items: list[dict[str, Any]],
+) -> None:
+    """Persist multiple storage assets for a job in a single batch when supported."""
+    if not items:
+        return
+    bucket = getattr(runtime.storage, "bucket", "") or runtime.settings.supabase_storage_bucket
+    batch_recorder = getattr(runtime.job_store, "record_assets", None)
+    if batch_recorder is not None:
+        batch_recorder(
+            job_id,
+            [
+                {
+                    "object_key": item["object_key"],
+                    "asset_kind": item["asset_kind"],
+                    "storage_bucket": item.get("storage_bucket") or bucket,
+                    "content_type": item.get("content_type"),
+                }
+                for item in items
+            ],
+        )
+        return
+    for item in items:
+        record_storage_asset(
+            runtime,
+            job_id,
+            item["object_key"],
+            asset_kind=item["asset_kind"],
+            content_type=item.get("content_type"),
+        )
+
+
 def record_hitl_decision(runtime: Any, job_id: str, decision_type: str, payload: dict[str, Any]) -> None:
     logger = getattr(runtime.job_store, "log_hitl_decision", None)
     if logger is None:

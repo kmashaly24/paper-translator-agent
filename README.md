@@ -4,6 +4,8 @@ A **Human-in-the-Loop (HITL)** scientific paper translation and enrichment pipel
 
 Built with **FastAPI**, **Celery + Redis**, **LangGraph (Postgres Checkpointer)**, **LangSmith**, **Supabase (Postgres + S3 Storage)**, **Remote Docling**, **Playwright Chromium**, and **vendored KaTeX**.
 
+> **Example Output & Benchmark:** See [`example/`](./example/README.md) for a side-by-side comparison on *Attention Is All You Need* (original English PDF vs. **Paper Translator Agent** Arabic PDF vs. single-prompt **ChatGPT** Arabic PDF).
+
 ---
 
 ## Key Capabilities
@@ -111,6 +113,7 @@ In production, you should **not** bundle Docling inside the FastAPI or Celery Do
 │   └── assets/                        # Locally vendored KaTeX 0.16.11 (CSS/JS/fonts) & Noto Arabic fonts
 ├── docker/                            # Dockerfile, docker-compose.yml, Nginx, Prometheus, Grafana
 ├── sql/                               # Supabase schema (phase3_supabase.sql) & checkpoint cleanup SQL
+├── example/                           # Side-by-side PDF outputs (Original vs. Paper Translator Agent vs. ChatGPT)
 ├── tests/                             # 102 unit, API, security, Playwright rendering, and golden tests
 ├── running_LLM_from_OLLAMA_and_Docling (1).ipynb  # Local dev/testing Colab notebook (Ollama + Docling)
 ├── .env.example                       # Environment configuration template

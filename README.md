@@ -112,10 +112,9 @@ In production, you should **not** bundle Docling inside the FastAPI or Celery Do
 ├── docker/                            # Dockerfile, docker-compose.yml, Nginx, Prometheus, Grafana
 ├── sql/                               # Supabase schema (phase3_supabase.sql) & checkpoint cleanup SQL
 ├── tests/                             # 102 unit, API, security, Playwright rendering, and golden tests
-├── running_LLM_from_OLLAMA_and_Docling.ipynb  # Local dev/testing Colab notebook (Ollama + Docling)
+├── running_LLM_from_OLLAMA_and_Docling (1).ipynb  # Local dev/testing Colab notebook (Ollama + Docling)
 ├── .env.example                       # Environment configuration template
-├── README.md                          # Detailed Arabic architecture & file/function walkthrough
-└── README_GITHUB.md                   # English GitHub repository README
+└── README.md                          # Project documentation & setup guide
 ```
 
 ---
@@ -126,6 +125,13 @@ In production, you should **not** bundle Docling inside the FastAPI or Celery Do
 
 1. Create a Supabase project and an S3 storage bucket (default: `translator`).
 2. Run [`sql/phase3_supabase.sql`](./sql/phase3_supabase.sql) in the Supabase SQL Editor to create `jobs`, `job_assets`, `hitl_decisions`, `glossary_entries`, and `worker_tasks`.
+3. *(Recommended for production)* Run [`sql/checkpoint_cleanup.sql`](./sql/checkpoint_cleanup.sql) to install the `public.cleanup_completed_checkpoints(retention)` maintenance function:
+   - **Why:** LangGraph's `PostgresSaver` stores full paper state snapshots in `checkpoints`, `checkpoint_blobs`, and `checkpoint_writes` and does not auto-prune them after a job finishes.
+   - **How it works:** Safely deletes checkpoint rows only for terminal (`completed` or `failed`) jobs older than the retention window (default `7 days`) without touching active jobs, pending HITL threads, or `jobs` metadata.
+   - **Run manually or schedule via Supabase `pg_cron`:**
+     ```sql
+     select public.cleanup_completed_checkpoints(interval '7 days');
+     ```
 
 ### 2. Configure Environment
 

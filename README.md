@@ -1,6 +1,6 @@
 # Paper Translator Agent
 
-Production-grade, **Human-in-the-Loop (HITL)** scientific paper translation and enrichment pipeline that converts English academic PDFs into clean, publication-ready **Arabic (RTL) PDFs** with preserved figures, high-DPI tables, KaTeX-rendered math equations, consistent technical terminology, and inline explanations for unfamiliar prerequisite concepts.
+A **Human-in-the-Loop (HITL)** scientific paper translation and enrichment pipeline that converts English academic PDFs into clean, publication-ready **Arabic (RTL) PDFs** with preserved figures, high-DPI tables, KaTeX-rendered math equations, consistent technical terminology, and inline explanations for unfamiliar prerequisite concepts.
 
 Built with **FastAPI**, **Celery + Redis**, **LangGraph (Postgres Checkpointer)**, **LangSmith**, **Supabase (Postgres + S3 Storage)**, **Remote Docling**, **Playwright Chromium**, and **vendored KaTeX**.
 

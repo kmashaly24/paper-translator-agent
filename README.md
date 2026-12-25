@@ -1,10 +1,10 @@
-# Paper Translator Agent
+# Paper Translator Workflow
 
-A **Human-in-the-Loop (HITL)** scientific paper translation and enrichment pipeline that converts English academic PDFs into clean, publication-ready **Arabic (RTL) PDFs** with preserved figures, high-DPI tables, KaTeX-rendered math equations, consistent technical terminology, and inline explanations for unfamiliar prerequisite concepts.
+A deterministic, **Human-in-the-Loop (HITL)** LLM workflow for translating and enriching scientific papers—converting English academic PDFs into clean, publication-ready **Arabic (RTL) PDFs** with preserved figures, high-DPI tables, KaTeX-rendered math equations, consistent technical terminology, and inline explanations for unfamiliar prerequisite concepts.
 
 Built with **FastAPI**, **Celery + Redis**, **LangGraph (Postgres Checkpointer)**, **LangSmith**, **Supabase (Postgres + S3 Storage)**, **Remote Docling**, **Playwright Chromium**, and **vendored KaTeX**.
 
-> **Example Output & Benchmark:** See [`example/`](./example/README.md) for a side-by-side comparison on *Attention Is All You Need* (original English PDF vs. **Paper Translator Agent** Arabic PDF vs. single-prompt **ChatGPT** Arabic PDF).
+> **Example Output & Benchmark:** See [`example/`](./example/README.md) for a side-by-side comparison on *Attention Is All You Need* (original English PDF vs. **Paper Translator Workflow** Arabic PDF vs. single-prompt **ChatGPT** Arabic PDF).
 
 ---
 
@@ -80,6 +80,7 @@ In production, you should **not** bundle Docling inside the FastAPI or Celery Do
 
 | Decision | Rationale |
 | --- | --- |
+| **Deterministic LangGraph Workflow (Not an Autonomous Agent)** | Document translation has a well-defined stage sequence (`parse → prerequisites → style → translate → render`). Code-orchestrated stages guarantee zero skipped sections, predictable latency/cost, and deterministic asset preservation instead of an unpredictable tool-calling loop. |
 | **Presigned S3 URLs for Upload/Download** | Clients transfer `source.pdf` and `output.pdf` directly with Supabase Storage so FastAPI stays stateless and memory-light. |
 | **Celery + Redis + Atomic Idempotency (`worker_tasks`)** | Long-running LLM/PDF stages stay off HTTP threads; atomic `idempotency_key` claims prevent duplicate execution on retries or double-clicks. |
 | **LangGraph + `PostgresSaver` (`psycopg-pool`)** | HITL pauses survive worker restarts and scale across multiple worker replicas with pooled Postgres connections. |
@@ -113,7 +114,7 @@ In production, you should **not** bundle Docling inside the FastAPI or Celery Do
 │   └── assets/                        # Locally vendored KaTeX 0.16.11 (CSS/JS/fonts) & Noto Arabic fonts
 ├── docker/                            # Dockerfile, docker-compose.yml, Nginx, Prometheus, Grafana
 ├── sql/                               # Supabase schema (phase3_supabase.sql) & checkpoint cleanup SQL
-├── example/                           # Side-by-side PDF outputs (Original vs. Paper Translator Agent vs. ChatGPT)
+├── example/                           # Side-by-side PDF outputs (Original vs. Paper Translator Workflow vs. ChatGPT)
 ├── tests/                             # 102 unit, API, security, Playwright rendering, and golden tests
 ├── running_LLM_from_OLLAMA_and_Docling (1).ipynb  # Local dev/testing Colab notebook (Ollama + Docling)
 ├── .env.example                       # Environment configuration template
